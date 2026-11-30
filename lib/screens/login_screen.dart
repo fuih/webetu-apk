@@ -123,7 +123,7 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+        _errorMessage = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
       });
     } finally {
       if (mounted) {

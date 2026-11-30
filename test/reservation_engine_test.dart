@@ -595,4 +595,93 @@ void main() {
       );
     expect(await expiredApi.validateAndRefreshSession(), SessionStatus.expired);
   });
+
+  test('12. fetchRemoteConfig rejects broken api-webetu.mesrs.dz and authenticates via progres.mesrs.dz', () async {
+    final client = MockClient((req) async {
+      // Simulate real MESRS outage: api-webetu.mesrs.dz closes every connection before headers
+      if (req.url.host == 'api-webetu.mesrs.dz') {
+        throw http.ClientException('Connection closed before full header was received', req.url);
+      }
+      if (req.url.host == 'progres.mesrs.dz') {
+        if (req.url.path.endsWith('/api/infos/configuration')) {
+          // Real MESRS config still points to broken api-webetu.mesrs.dz!
+          return _jsonResp({
+            'urlApiProgres': 'https://api-webetu.mesrs.dz',
+            'urlApiOnou': 'https://gs-api.onou.dz',
+          });
+        }
+        if (req.url.path.endsWith('/api/authentication/v1/')) {
+          return _jsonResp({'token': 'jwt-progres-ok', 'uuid': 'uuid-42'});
+        }
+        if (req.url.path.endsWith('/api/infos/AnneeAcademiqueEncours')) {
+          return _jsonResp({'id': 2026});
+        }
+        if (req.url.path.contains('/dia')) {
+          return _jsonResp({
+            'id': 9001,
+            'individuPrenomLatin': 'Student',
+            'individuNomLatin': 'Test',
+            'hebergement': [
+              {'idAnneeAcademique': 2026, 'idResidance': 77}
+            ],
+          });
+        }
+        if (req.url.path.contains('/wilayaInscription/')) {
+          return _jsonResp({'id': 25});
+        }
+      }
+      if (req.url.host == 'gs-api.onou.dz' && req.url.path.endsWith('/api/loginpwebetu')) {
+        return _jsonResp({'token': 'onou-bearer-ok'});
+      }
+      return http.Response('Not found: ${req.url}', 404);
+    });
+
+    final api = WebetuApiService(client: client, retryDelay: Duration.zero);
+    final ctx = await api.authenticate('202400000001', 'pass123');
+
+    expect(api.baseProgres, 'https://progres.mesrs.dz');
+    expect(api.isAuthenticated, isTrue);
+    expect(ctx.uuid, 'uuid-42');
+    expect(ctx.wilayaId, 25);
+    expect(ctx.residenceId, 77);
+  });
+
+  test('13. authenticate fails over from broken progres.mesrs.dz to healthy api-webetu.mesrs.dz', () async {
+    final client = MockClient((req) async {
+      if (req.url.host == 'progres.mesrs.dz') {
+        throw http.ClientException('Connection closed before full header was received', req.url);
+      }
+      if (req.url.host == 'api-webetu.mesrs.dz') {
+        if (req.url.path.endsWith('/api/infos/configuration')) {
+          return _jsonResp({'urlApiProgres': 'https://api-webetu.mesrs.dz', 'urlApiOnou': 'https://gs-api.onou.dz'});
+        }
+        if (req.url.path.endsWith('/api/authentication/v1/')) {
+          return _jsonResp({'token': 'jwt-fallback', 'uuid': 'uuid-99'});
+        }
+        if (req.url.path.endsWith('/api/infos/AnneeAcademiqueEncours')) {
+          return _jsonResp({'id': 2026});
+        }
+        if (req.url.path.contains('/dia')) {
+          return _jsonResp({'id': 123, 'individuPrenomLatin': 'A', 'individuNomLatin': 'B'});
+        }
+        if (req.url.path.contains('/demandesHebregement')) {
+          return _jsonResp([]);
+        }
+        if (req.url.path.contains('/wilayaInscription/')) {
+          return _jsonResp({'id': 16});
+        }
+      }
+      if (req.url.host == 'gs-api.onou.dz' && req.url.path.endsWith('/api/loginpwebetu')) {
+        return _jsonResp({'token': 'onou-fallback-token'});
+      }
+      return http.Response('Not found: ${req.url}', 404);
+    });
+
+    final api = WebetuApiService(client: client, retryDelay: Duration.zero);
+    final ctx = await api.authenticate('202400000002', 'pass456');
+
+    expect(api.baseProgres, 'https://api-webetu.mesrs.dz');
+    expect(api.isAuthenticated, isTrue);
+    expect(ctx.uuid, 'uuid-99');
+  });
 }

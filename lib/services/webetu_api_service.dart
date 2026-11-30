@@ -82,7 +82,11 @@ class ReservationResultItem {
 
 class WebetuApiService {
   static const String hmacSecret = "pUzHUW2WX54uCzhO8JC2eQ6g1Ol21upw";
-  static const String defaultBaseProgres = "https://api-webetu.mesrs.dz";
+  static const String defaultBaseProgres = "https://progres.mesrs.dz";
+  static const List<String> fallbackProgresHosts = [
+    "https://progres.mesrs.dz",
+    "https://api-webetu.mesrs.dz",
+  ];
   static const String defaultBaseOnou = "https://gs-api.onou.dz";
 
   static const Map<int, String> mealNames = {
@@ -121,6 +125,7 @@ class WebetuApiService {
       final io = HttpClient();
       io.badCertificateCallback = (X509Certificate cert, String host, int port) => true;
       io.connectionTimeout = const Duration(seconds: 20);
+      io.idleTimeout = const Duration(seconds: 5);
       _client = IOClient(io);
     }
   }
@@ -284,24 +289,102 @@ class WebetuApiService {
     return headers;
   }
 
-  Future<void> fetchRemoteConfig() async {
-    try {
-      final url = Uri.parse('$baseProgres/api/infos/configuration');
-      final resp = await _client.get(url).timeout(const Duration(seconds: 8));
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body);
-        if (data is Map<String, dynamic>) {
-          if (data['urlApiProgres'] != null && data['urlApiProgres'].toString().isNotEmpty) {
-            baseProgres = data['urlApiProgres'].toString();
-          }
-          if (data['urlApiOnou'] != null && data['urlApiOnou'].toString().isNotEmpty) {
-            baseOnou = data['urlApiOnou'].toString();
-          }
-        }
+  static String _normalizeHost(String url) =>
+      url.trim().replaceAll(RegExp(r'/+$'), '');
+
+  List<String> _orderedProgresHosts() {
+    final hosts = <String>[];
+    void addHost(String h) {
+      final norm = _normalizeHost(h);
+      if (norm.isNotEmpty && !hosts.contains(norm)) {
+        hosts.add(norm);
       }
-    } catch (_) {
-      // Fallback to default hardcoded endpoints
     }
+
+    addHost(baseProgres);
+    for (final h in fallbackProgresHosts) {
+      addHost(h);
+    }
+    return hosts;
+  }
+
+  Future<bool> _probeProgresHost(String host) async {
+    try {
+      final url = Uri.parse('${_normalizeHost(host)}/api/infos/configuration');
+      final resp = await _client.get(url).timeout(const Duration(seconds: 5));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Fetches remote configuration from the first reachable PROGRES mirror.
+  /// Never overwrites `baseProgres` with an unreachable `urlApiProgres` (e.g. when
+  /// MESRS breaks `api-webetu.mesrs.dz` while `progres.mesrs.dz` remains healthy).
+  Future<void> fetchRemoteConfig() async {
+    for (final host in _orderedProgresHosts()) {
+      try {
+        final url = Uri.parse('$host/api/infos/configuration');
+        final resp = await _client.get(url).timeout(const Duration(seconds: 6));
+        if (resp.statusCode == 200) {
+          baseProgres = host;
+          final data = jsonDecode(_decodeBody(resp));
+          if (data is Map<String, dynamic>) {
+            final remoteOnou = data['urlApiOnou']?.toString().trim();
+            if (remoteOnou != null && remoteOnou.isNotEmpty) {
+              baseOnou = _normalizeHost(remoteOnou);
+            }
+            final remoteProgres = data['urlApiProgres']?.toString().trim();
+            if (remoteProgres != null && remoteProgres.isNotEmpty) {
+              final normalizedRemote = _normalizeHost(remoteProgres);
+              if (normalizedRemote != host && await _probeProgresHost(normalizedRemote)) {
+                baseProgres = normalizedRemote;
+              }
+            }
+          }
+          return;
+        }
+      } catch (_) {
+        // Try next PROGRES mirror
+      }
+    }
+  }
+
+  /// Executes a PROGRES API request with automatic host failover across PROGRES mirrors
+  /// (e.g. `progres.mesrs.dz` <-> `api-webetu.mesrs.dz`) on connection reset / timeout / 5xx.
+  Future<http.Response> _progresRequestWithFailover(
+    Future<http.Response> Function(String host) requestForHost, {
+    int attemptsPerHost = 2,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final hosts = _orderedProgresHosts();
+    Object? lastError;
+    http.Response? lastServerErrorResponse;
+
+    for (final host in hosts) {
+      try {
+        final resp = await _sendWithRetry(
+          () => requestForHost(host),
+          maxAttempts: attemptsPerHost,
+          timeout: timeout,
+        );
+        if (resp.statusCode >= 500) {
+          lastServerErrorResponse = resp;
+          continue;
+        }
+        baseProgres = host;
+        return resp;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (lastServerErrorResponse != null) {
+      return lastServerErrorResponse;
+    }
+    throw Exception(
+      "Impossible de joindre le serveur WebEtu / PROGRES. Vérifiez votre connexion (sans VPN) et réessayez. ($lastError)",
+    );
   }
 
   /// Exchanges an active PROGRES token + student context for a fresh ONOU Bearer token.
@@ -329,14 +412,15 @@ class WebetuApiService {
     );
 
     if (onouResp.statusCode != 200) {
+      final bodyStr = _decodeBody(onouResp);
       throw ApiHttpException(
         statusCode: onouResp.statusCode,
-        message: "Échec de connexion au service ONOU (${onouResp.statusCode}): ${onouResp.body}",
-        body: onouResp.body,
+        message: "Échec de connexion au service ONOU (${onouResp.statusCode}): $bodyStr",
+        body: bodyStr,
       );
     }
 
-    final onouData = jsonDecode(onouResp.body);
+    final onouData = jsonDecode(_decodeBody(onouResp));
     String? newToken;
     if (onouData is Map<String, dynamic>) {
       newToken = (onouData['token'] ?? onouData['data']?['token'] ?? onouData['accessToken'])?.toString();
@@ -367,8 +451,7 @@ class WebetuApiService {
     currentUsername = username;
     await fetchRemoteConfig();
 
-    // 1. PROGRES Login
-    final loginUrl = Uri.parse('$baseProgres/api/authentication/v1/');
+    // 1. PROGRES Login (with automatic mirror failover)
     final Map<String, dynamic> bodyMap = {
       'username': username,
       'password': password,
@@ -378,14 +461,18 @@ class WebetuApiService {
     }
     final payload = jsonEncode(bodyMap);
 
-    final resp = await _sendWithRetry(
-      () => _client.post(loginUrl, body: payload, headers: _signHeaders(payload)),
-      maxAttempts: 3,
-      timeout: const Duration(seconds: 20),
+    final resp = await _progresRequestWithFailover(
+      (host) => _client.post(
+        Uri.parse('$host/api/authentication/v1/'),
+        body: payload,
+        headers: _signHeaders(payload),
+      ),
+      attemptsPerHost: 2,
+      timeout: const Duration(seconds: 18),
     );
 
     if (resp.statusCode != 200) {
-      final bodyStr = resp.body;
+      final bodyStr = _decodeBody(resp);
       if (resp.statusCode == 400 && bodyStr.contains('mfaKey is required')) {
         throw MfaRequiredException(
           "Double authentification (2FA) requise. Veuillez saisir le code à 6 chiffres de votre application Authenticator.",
@@ -411,7 +498,7 @@ class WebetuApiService {
       );
     }
 
-    final loginData = jsonDecode(resp.body) as Map<String, dynamic>;
+    final loginData = jsonDecode(_decodeBody(resp)) as Map<String, dynamic>;
     progresToken = loginData['token'];
     studentUuid = loginData['uuid'];
 
@@ -423,23 +510,27 @@ class WebetuApiService {
     final authHeader = progresToken!;
 
     // 2.1 Academic Year
-    final yearUrl = Uri.parse('$baseProgres/api/infos/AnneeAcademiqueEncours');
-    final yearResp = await _sendWithRetry(
-      () => _client.get(yearUrl, headers: _signHeaders('', auth: authHeader)),
-      maxAttempts: 2,
+    final yearResp = await _progresRequestWithFailover(
+      (host) => _client.get(
+        Uri.parse('$host/api/infos/AnneeAcademiqueEncours'),
+        headers: _signHeaders('', auth: authHeader),
+      ),
+      attemptsPerHost: 2,
       timeout: const Duration(seconds: 12),
     );
     int? yearId;
     if (yearResp.statusCode == 200) {
-      final yearData = jsonDecode(yearResp.body);
+      final yearData = jsonDecode(_decodeBody(yearResp));
       yearId = yearData['id'];
     }
 
     // 2.2 DIA
-    final diaUrl = Uri.parse('$baseProgres/api/infos/bac/$studentUuid/anneeAcademique/$yearId/dia');
-    final diaResp = await _sendWithRetry(
-      () => _client.get(diaUrl, headers: _signHeaders('', auth: authHeader)),
-      maxAttempts: 2,
+    final diaResp = await _progresRequestWithFailover(
+      (host) => _client.get(
+        Uri.parse('$host/api/infos/bac/$studentUuid/anneeAcademique/$yearId/dia'),
+        headers: _signHeaders('', auth: authHeader),
+      ),
+      attemptsPerHost: 2,
       timeout: const Duration(seconds: 12),
     );
 
@@ -448,7 +539,7 @@ class WebetuApiService {
     dynamic residenceId;
 
     if (diaResp.statusCode == 200) {
-      final diaData = jsonDecode(diaResp.body) as Map<String, dynamic>;
+      final diaData = jsonDecode(_decodeBody(diaResp)) as Map<String, dynamic>;
       diaId = diaData['id'];
       final prenom = (diaData['individuPrenomLatin'] ?? '').toString();
       final nom = (diaData['individuNomLatin'] ?? '').toString();
@@ -469,14 +560,16 @@ class WebetuApiService {
 
     if (residenceId == null) {
       try {
-        final hebergUrl = Uri.parse('$baseProgres/api/infos/bac/$studentUuid/demandesHebregement');
-        final hebergResp = await _sendWithRetry(
-          () => _client.get(hebergUrl, headers: _signHeaders('', auth: authHeader)),
-          maxAttempts: 2,
+        final hebergResp = await _progresRequestWithFailover(
+          (host) => _client.get(
+            Uri.parse('$host/api/infos/bac/$studentUuid/demandesHebregement'),
+            headers: _signHeaders('', auth: authHeader),
+          ),
+          attemptsPerHost: 2,
           timeout: const Duration(seconds: 10),
         );
         if (hebergResp.statusCode == 200) {
-          final demandes = jsonDecode(hebergResp.body) as List<dynamic>?;
+          final demandes = jsonDecode(_decodeBody(hebergResp)) as List<dynamic>?;
           if (demandes != null && demandes.isNotEmpty) {
             for (final d in demandes) {
               if (d['idAnneeAcademique'] == yearId || demandes.length == 1) {
@@ -492,14 +585,16 @@ class WebetuApiService {
     // 2.3 Wilaya
     dynamic wilayaId;
     if (diaId != null) {
-      final wilayaUrl = Uri.parse('$baseProgres/api/infos/wilayaInscription/$diaId');
-      final wilayaResp = await _sendWithRetry(
-        () => _client.get(wilayaUrl, headers: _signHeaders('', auth: authHeader)),
-        maxAttempts: 2,
+      final wilayaResp = await _progresRequestWithFailover(
+        (host) => _client.get(
+          Uri.parse('$host/api/infos/wilayaInscription/$diaId'),
+          headers: _signHeaders('', auth: authHeader),
+        ),
+        attemptsPerHost: 2,
         timeout: const Duration(seconds: 12),
       );
       if (wilayaResp.statusCode == 200) {
-        final wData = jsonDecode(wilayaResp.body);
+        final wData = jsonDecode(_decodeBody(wilayaResp));
         if (wData is Map<String, dynamic>) {
           wilayaId = wData['id'] ?? (wData['data'] is Map ? wData['data']['id'] : wData['data']);
         } else {
