@@ -2,6 +2,8 @@
 
 Application Android conçue avec Flutter pour automatiser la réservation quotidienne des repas universitaires sur **WebEtu (PROGRES / ONOU)**.
 
+> **English Overview:** Offline-resilient Flutter Android app automating daily Algerian university meal reservations (**WebEtu / PROGRES & ONOU**). Includes Android WorkManager background scheduling, automatic PROGRES mirror failover (`progres.mesrs.dz` ↔ `api-webetu.mesrs.dz`), silent ONOU token refresh, and local-only credential storage (no third-party server). Prebuilt APKs are in [Releases](https://github.com/fuih/webetu-apk/releases).
+
 ---
 
 ## Téléchargement (APK)
