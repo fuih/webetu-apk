@@ -29,9 +29,9 @@ class MainActivity : FlutterActivity() {
                             @Suppress("DEPRECATION")
                             packageManager.getPackageInfo(packageName, 0)
                         }
-                        result.success(pInfo.versionName ?: "1.4.0")
+                        result.success(pInfo.versionName ?: "1.4.1")
                     } catch (e: Exception) {
-                        result.success("1.4.0")
+                        result.success("1.4.1")
                     }
                 }
                 "openUrl" -> {

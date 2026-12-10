@@ -60,7 +60,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // GitHub release update check state
   AppUpdateInfo? _availableUpdate;
-  String _appVersion = '1.4.0';
+  String _appVersion = '1.4.1';
   bool _isCheckingUpdate = false;
   bool _hasShownUpdateDialog = false;
 

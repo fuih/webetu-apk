@@ -8,14 +8,13 @@ Application Android conçue avec Flutter pour automatiser la réservation quotid
 
 Les fichiers APK prêts à installer sont disponibles dans la section **Releases** :
 
-- **[`WebEtu-Resto-v1.4.0-arm64.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.0/WebEtu-Resto-v1.4.0-arm64.apk)** (~18 Mo — **recommandé** pour la majorité des smartphones Android récents)
-- **[`WebEtu-Resto-v1.4.0-universal.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.0/WebEtu-Resto-v1.4.0-universal.apk)** (~51 Mo — compatible avec tous les appareils Android)
+- **[`WebEtu-Resto-v1.4.1-arm64.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.1/WebEtu-Resto-v1.4.1-arm64.apk)** (~19 Mo — **recommandé** pour la majorité des smartphones Android récents)
+- **[`WebEtu-Resto-v1.4.1-universal.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.1/WebEtu-Resto-v1.4.1-universal.apk)** (~50 Mo — compatible avec tous les appareils Android)
 
-> ✨ **Nouveautés v1.4.0** :
-> - **Nouveau logo officiel & icône adaptative Android** : nouvelle icône WebEtu Resto personnalisée sur l'écran d'accueil, l'écran de démarrage et la connexion.
-> - **Vérification automatique des mises à jour GitHub** : détecte automatiquement les nouvelles versions sur GitHub Releases (et bouton manuel *Vérifier*) et ouvre directement la page GitHub pour télécharger le nouvel APK.
-> - **Écran d'autorisations obligatoires** : guide l'utilisateur pour accorder toutes les autorisations nécessaires (Notifications, Batterie sans restriction, et Démarrage automatique sur Xiaomi / OEM) avant d'utiliser l'application.
-> - **Affichage propre du nom du restaurant** : suppression de la duplication du nom arabe dans la carte restaurant.
+> ✨ **Nouveautés v1.4.1** :
+> - **Validation du système de mise à jour GitHub** : vérification automatique au démarrage et bouton manuel *Vérifier* renvoyant directement vers la dernière release GitHub.
+> - **Nouveau logo officiel & icône adaptative Android** : icône WebEtu Resto personnalisée sur l'écran d'accueil, le démarrage, la connexion et les autorisations.
+> - **Écran d'autorisations obligatoires** : Notifications, Batterie sans restriction et Démarrage automatique (Xiaomi / OEM) requis pour garantir la réservation en arrière-plan.
 
 ---
 

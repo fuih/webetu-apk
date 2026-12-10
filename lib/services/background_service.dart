@@ -272,7 +272,7 @@ class BackgroundReservationService {
       final res = await _platform.invokeMethod<String>('getAppVersion');
       if (res != null && res.trim().isNotEmpty) return res.trim();
     } catch (_) {}
-    return '1.4.0';
+    return '1.4.1';
   }
 
   /// Opens an external HTTPS URL in the user's default browser (e.g. GitHub Release page)
