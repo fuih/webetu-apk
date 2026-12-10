@@ -11,7 +11,7 @@ Les fichiers APK prêts à installer sont disponibles dans la section **Releases
 - **[`WebEtu-Resto-v1.4.1-arm64.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.1/WebEtu-Resto-v1.4.1-arm64.apk)** (~19 Mo — **recommandé** pour la majorité des smartphones Android récents)
 - **[`WebEtu-Resto-v1.4.1-universal.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.1/WebEtu-Resto-v1.4.1-universal.apk)** (~50 Mo — compatible avec tous les appareils Android)
 
-> ✨ **Nouveautés v1.4.1** :
+> **Nouveautés v1.4.1** :
 > - **Validation du système de mise à jour GitHub** : vérification automatique au démarrage et bouton manuel *Vérifier* renvoyant directement vers la dernière release GitHub.
 > - **Nouveau logo officiel & icône adaptative Android** : icône WebEtu Resto personnalisée sur l'écran d'accueil, le démarrage, la connexion et les autorisations.
 > - **Écran d'autorisations obligatoires** : Notifications, Batterie sans restriction et Démarrage automatique (Xiaomi / OEM) requis pour garantir la réservation en arrière-plan.
