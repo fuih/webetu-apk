@@ -196,6 +196,7 @@ data class StoredAccount(
     val studentContext: StudentContext? = null,
     val defaultDepotId: Int = 0,
     val defaultDepotName: String = "",
+    val defaultDepotNameAr: String = "",
     val defaultMeals: List<Int> = MealTypes.ALL,
     val activeDays: List<Int> = DEFAULT_ACTIVE_DAYS,
     val autoWindowDays: Int = 3,
@@ -220,6 +221,7 @@ data class StoredAccount(
         }
         put("defaultDepotId", defaultDepotId)
         put("defaultDepotName", defaultDepotName)
+        put("defaultDepotNameAr", defaultDepotNameAr)
         put("defaultMeals", JSONArray(defaultMeals))
         put("activeDays", JSONArray(activeDays))
         put("autoWindowDays", autoWindowDays.coerceIn(1, 7))
@@ -272,6 +274,7 @@ data class StoredAccount(
                 studentContext = ctx,
                 defaultDepotId = json.optInt("defaultDepotId", 0),
                 defaultDepotName = json.optString("defaultDepotName", ""),
+                defaultDepotNameAr = json.optString("defaultDepotNameAr", ""),
                 defaultMeals = meals.ifEmpty { MealTypes.ALL },
                 activeDays = days,
                 autoWindowDays = json.optInt("autoWindowDays", 3).coerceIn(1, 7),

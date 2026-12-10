@@ -110,11 +110,13 @@ class LoginActivity : AppCompatActivity() {
                     val existing = store.getAccount(username) ?: store.getAccount(login.uuid)
                     var depotId = existing?.defaultDepotId ?: 0
                     var depotName = existing?.defaultDepotName.orEmpty()
+                    var depotNameAr = existing?.defaultDepotNameAr.orEmpty()
                     if (depotId <= 0) {
                         val restos = runCatching { client.getRestaurants(ctx) }.getOrDefault(emptyList())
                         restos.firstOrNull()?.let { first ->
                             depotId = first.id
                             depotName = first.primaryTitle()
+                            depotNameAr = first.nameAR
                         }
                     }
 
@@ -128,6 +130,7 @@ class LoginActivity : AppCompatActivity() {
                         studentContext = ctx,
                         defaultDepotId = depotId,
                         defaultDepotName = depotName,
+                        defaultDepotNameAr = depotNameAr,
                         defaultMeals = existing?.defaultMeals ?: MealTypes.ALL,
                         activeDays = existing?.activeDays ?: StoredAccount.DEFAULT_ACTIVE_DAYS,
                         autoWindowDays = existing?.autoWindowDays ?: 3,

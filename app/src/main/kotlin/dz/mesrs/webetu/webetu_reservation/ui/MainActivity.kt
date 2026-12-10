@@ -1,6 +1,9 @@
 package dz.mesrs.webetu.webetu_reservation.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -12,8 +15,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -21,7 +26,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import dz.mesrs.webetu.webetu_reservation.BuildConfig
@@ -44,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -54,7 +59,7 @@ class MainActivity : AppCompatActivity() {
 
     private var currentTab = TAB_AUTO
     private var latestRelease: ReleaseInfo? = null
-    private var historySyncTime = "--:--"
+    private var historySyncTime: String = ""
     private var suppressSwitchCallbacks = false
 
     // Draft preferences for active account
@@ -64,18 +69,14 @@ class MainActivity : AppCompatActivity() {
     private var draftWindowDays = 3
     private var draftDepotId = 0
     private var draftDepotName = ""
+    private var draftDepotNameAr = ""
 
-    // Header & Switcher views
+    // Header views
     private lateinit var tvHeaderEyebrow: TextView
     private lateinit var tvHeaderTitle: TextView
     private lateinit var btnHeaderUpdate: ImageButton
     private lateinit var btnHeaderRefresh: ImageButton
     private lateinit var btnHeaderAccounts: ImageButton
-    private lateinit var pillAccountSwitcher: LinearLayout
-    private lateinit var tvAccountInitials: TextView
-    private lateinit var tvActiveAccountName: TextView
-    private lateinit var tvActiveAccountMeta: TextView
-    private lateinit var tvAccountAlertDot: TextView
 
     // Tab Containers & Bottom Nav
     private lateinit var tabAutoContainer: View
@@ -97,22 +98,26 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardReauthBanner: LinearLayout
     private lateinit var tvReauthMessage: TextView
     private lateinit var btnReconnectAccount: MaterialButton
-    private lateinit var switchAutoReserve: MaterialSwitch
-    private lateinit var switchMealBreakfast: MaterialSwitch
-    private lateinit var switchMealLunch: MaterialSwitch
-    private lateinit var switchMealDinner: MaterialSwitch
+    private lateinit var tvAutoStatusSubtitle: TextView
+    private lateinit var switchAutoReserve: SwitchCompat
+    private lateinit var switchMealBreakfast: SwitchCompat
+    private lateinit var switchMealLunch: SwitchCompat
+    private lateinit var switchMealDinner: SwitchCompat
     private lateinit var dayButtons: Map<Int, TextView>
     private lateinit var tvDaysSummary: TextView
-    private lateinit var windowButtons: Map<Int, TextView>
     private lateinit var cardRestaurantPicker: LinearLayout
     private lateinit var tvSelectedRestaurantName: TextView
+    private lateinit var tvSelectedRestaurantArabic: TextView
+    private lateinit var cardBackgroundResilience: LinearLayout
     private lateinit var tvChipWorkManager: TextView
     private lateinit var tvChipNotifications: TextView
     private lateinit var tvChipBattery: TextView
+    private lateinit var cardResilienceInnerStatus: LinearLayout
     private lateinit var tvLastCheckTime: TextView
     private lateinit var tvLastCheckMessage: TextView
-    private lateinit var btnTestBackground: MaterialButton
-    private lateinit var btnOpenAutoStart: MaterialButton
+    private lateinit var llResilienceActions: LinearLayout
+    private lateinit var btnTestBackground: LinearLayout
+    private lateinit var btnOpenAutoStart: LinearLayout
     private lateinit var btnSavePreferences: MaterialButton
     private lateinit var btnReserveNow: MaterialButton
     private lateinit var pbReserveNow: ProgressBar
@@ -123,10 +128,20 @@ class MainActivity : AppCompatActivity() {
     // Historique Tab Views
     private lateinit var tvHistoryMonthCount: TextView
     private lateinit var tvHistoryLastSync: TextView
+    private lateinit var tvHistoryLastSyncLabel: TextView
     private lateinit var pbHistoryLoading: ProgressBar
     private lateinit var tvHistoryError: TextView
     private lateinit var llHistoryGroups: LinearLayout
     private lateinit var cardHistoryEmpty: LinearLayout
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            DeviceHelper.openNotificationSettings(this)
+        }
+        updateResilienceCard()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -183,7 +198,7 @@ class MainActivity : AppCompatActivity() {
                 refreshHistory(silent = true)
             }
         } else {
-            updateAccountPill()
+            updateHeaderState()
             updateResilienceCard()
         }
     }
@@ -194,11 +209,6 @@ class MainActivity : AppCompatActivity() {
         btnHeaderUpdate = findViewById(R.id.btnHeaderUpdate)
         btnHeaderRefresh = findViewById(R.id.btnHeaderRefresh)
         btnHeaderAccounts = findViewById(R.id.btnHeaderAccounts)
-        pillAccountSwitcher = findViewById(R.id.pillAccountSwitcher)
-        tvAccountInitials = findViewById(R.id.tvAccountInitials)
-        tvActiveAccountName = findViewById(R.id.tvActiveAccountName)
-        tvActiveAccountMeta = findViewById(R.id.tvActiveAccountMeta)
-        tvAccountAlertDot = findViewById(R.id.tvAccountAlertDot)
 
         tabAutoContainer = findViewById(R.id.tabAutoContainer)
         tabHistoriqueContainer = findViewById(R.id.tabHistoriqueContainer)
@@ -218,35 +228,34 @@ class MainActivity : AppCompatActivity() {
         cardReauthBanner = findViewById(R.id.cardReauthBanner)
         tvReauthMessage = findViewById(R.id.tvReauthMessage)
         btnReconnectAccount = findViewById(R.id.btnReconnectAccount)
+        tvAutoStatusSubtitle = findViewById(R.id.tvAutoStatusSubtitle)
         switchAutoReserve = findViewById(R.id.switchAutoReserve)
         switchMealBreakfast = findViewById(R.id.switchMealBreakfast)
         switchMealLunch = findViewById(R.id.switchMealLunch)
         switchMealDinner = findViewById(R.id.switchMealDinner)
 
         dayButtons = linkedMapOf(
+            6 to findViewById(R.id.btnDay6),
             7 to findViewById(R.id.btnDay7),
             1 to findViewById(R.id.btnDay1),
             2 to findViewById(R.id.btnDay2),
             3 to findViewById(R.id.btnDay3),
             4 to findViewById(R.id.btnDay4),
-            5 to findViewById(R.id.btnDay5),
-            6 to findViewById(R.id.btnDay6)
+            5 to findViewById(R.id.btnDay5)
         )
         tvDaysSummary = findViewById(R.id.tvDaysSummary)
 
-        windowButtons = linkedMapOf(
-            1 to findViewById(R.id.btnWindow1),
-            2 to findViewById(R.id.btnWindow2),
-            3 to findViewById(R.id.btnWindow3)
-        )
-
         cardRestaurantPicker = findViewById(R.id.cardRestaurantPicker)
         tvSelectedRestaurantName = findViewById(R.id.tvSelectedRestaurantName)
+        tvSelectedRestaurantArabic = findViewById(R.id.tvSelectedRestaurantArabic)
+        cardBackgroundResilience = findViewById(R.id.cardBackgroundResilience)
         tvChipWorkManager = findViewById(R.id.tvChipWorkManager)
         tvChipNotifications = findViewById(R.id.tvChipNotifications)
         tvChipBattery = findViewById(R.id.tvChipBattery)
+        cardResilienceInnerStatus = findViewById(R.id.cardResilienceInnerStatus)
         tvLastCheckTime = findViewById(R.id.tvLastCheckTime)
         tvLastCheckMessage = findViewById(R.id.tvLastCheckMessage)
+        llResilienceActions = findViewById(R.id.llResilienceActions)
         btnTestBackground = findViewById(R.id.btnTestBackground)
         btnOpenAutoStart = findViewById(R.id.btnOpenAutoStart)
         btnSavePreferences = findViewById(R.id.btnSavePreferences)
@@ -258,12 +267,14 @@ class MainActivity : AppCompatActivity() {
 
         tvHistoryMonthCount = findViewById(R.id.tvHistoryMonthCount)
         tvHistoryLastSync = findViewById(R.id.tvHistoryLastSync)
+        tvHistoryLastSyncLabel = findViewById(R.id.tvHistoryLastSyncLabel)
         pbHistoryLoading = findViewById(R.id.pbHistoryLoading)
         tvHistoryError = findViewById(R.id.tvHistoryError)
         llHistoryGroups = findViewById(R.id.llHistoryGroups)
         cardHistoryEmpty = findViewById(R.id.cardHistoryEmpty)
 
-        tvAppVersion.text = "Version ${BuildConfig.VERSION_NAME} (Native Kotlin)"
+        tvAppVersion.text = "WebEtu Resto v${BuildConfig.VERSION_NAME}"
+        btnOpenAutoStart.visibility = if (DeviceHelper.isRestrictedOem()) View.VISIBLE else View.GONE
     }
 
     private fun setupListeners() {
@@ -273,13 +284,13 @@ class MainActivity : AppCompatActivity() {
             refreshHistory(silent = false)
         }
 
-        pillAccountSwitcher.setOnClickListener { showAccountsBottomSheet() }
         btnHeaderAccounts.setOnClickListener { showAccountsBottomSheet() }
         btnHeaderRefresh.setOnClickListener {
+            val current = store.getActiveAccount() ?: return@setOnClickListener
             if (currentTab == TAB_HISTORIQUE) {
                 refreshHistory(silent = false)
             } else {
-                loadAccountIntoUi(store.getActiveAccount() ?: return@setOnClickListener)
+                loadAccountIntoUi(current)
                 refreshHistory(silent = true)
                 checkForUpdatesSilently()
                 showToast("Synchronisation lancée")
@@ -296,22 +307,35 @@ class MainActivity : AppCompatActivity() {
         switchAutoReserve.setOnCheckedChangeListener { _, isChecked ->
             if (!suppressSwitchCallbacks) {
                 draftAutoReserve = isChecked
+                if (draftMeals.isNotEmpty()) {
+                    persistDraftPreferences(showWarningOnEmptyMeals = false)
+                } else {
+                    updateAutoBannerState()
+                }
+                if (isChecked) {
+                    showToast("Pilote automatique activé ! Vérification toutes les 4h.")
+                } else {
+                    showToast("Pilote automatique mis en pause.")
+                }
             }
         }
 
         switchMealBreakfast.setOnCheckedChangeListener { _, checked ->
             if (!suppressSwitchCallbacks) {
                 if (checked) draftMeals.add(MealTypes.BREAKFAST) else draftMeals.remove(MealTypes.BREAKFAST)
+                persistDraftPreferences(showWarningOnEmptyMeals = false)
             }
         }
         switchMealLunch.setOnCheckedChangeListener { _, checked ->
             if (!suppressSwitchCallbacks) {
                 if (checked) draftMeals.add(MealTypes.LUNCH) else draftMeals.remove(MealTypes.LUNCH)
+                persistDraftPreferences(showWarningOnEmptyMeals = false)
             }
         }
         switchMealDinner.setOnCheckedChangeListener { _, checked ->
             if (!suppressSwitchCallbacks) {
                 if (checked) draftMeals.add(MealTypes.DINNER) else draftMeals.remove(MealTypes.DINNER)
+                persistDraftPreferences(showWarningOnEmptyMeals = false)
             }
         }
 
@@ -319,17 +343,30 @@ class MainActivity : AppCompatActivity() {
             btn.setOnClickListener {
                 if (draftDays.contains(isoDay)) draftDays.remove(isoDay) else draftDays.add(isoDay)
                 renderDayCircles()
-            }
-        }
-
-        for ((daysVal, btn) in windowButtons) {
-            btn.setOnClickListener {
-                draftWindowDays = daysVal
-                renderWindowChips()
+                persistDraftPreferences(showWarningOnEmptyMeals = false)
             }
         }
 
         cardRestaurantPicker.setOnClickListener { showRestaurantsBottomSheet() }
+
+        tvChipWorkManager.setOnClickListener {
+            WorkScheduler.syncPeriodicSchedule(applicationContext, store)
+            updateResilienceCard()
+        }
+        tvChipNotifications.setOnClickListener {
+            if (!DeviceHelper.isNotificationGranted(this)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    DeviceHelper.openNotificationSettings(this)
+                }
+            }
+        }
+        tvChipBattery.setOnClickListener {
+            if (!DeviceHelper.isBatteryOptimizationIgnored(this)) {
+                DeviceHelper.requestIgnoreBatteryOptimizations(this)
+            }
+        }
 
         btnTestBackground.setOnClickListener {
             NotificationHelper(applicationContext).notifyTestBackground()
@@ -343,9 +380,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnSavePreferences.setOnClickListener {
-            val saved = persistDraftPreferences()
+            val saved = persistDraftPreferences(showWarningOnEmptyMeals = true)
             if (saved != null) {
-                showToast("Préférences enregistrées pour ${saved.displayName()}")
+                showToast("Préférences enregistrées et synchronisées avec le pilote automatique !")
             }
         }
 
@@ -360,8 +397,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun switchTab(tab: Int) {
         currentTab = tab
+        updateHeaderState()
         if (tab == TAB_AUTO) {
-            tvHeaderEyebrow.text = "VOTRE PILOTE AUTOMATIQUE"
             tvHeaderTitle.text = "Automatisation"
             tabAutoContainer.visibility = View.VISIBLE
             tabHistoriqueContainer.visibility = View.GONE
@@ -376,7 +413,6 @@ class MainActivity : AppCompatActivity() {
             navHistoriqueLabel.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             navHistoriqueLabel.setTypeface(null, android.graphics.Typeface.NORMAL)
         } else {
-            tvHeaderEyebrow.text = "VOTRE SUIVI AU QUOTIDIEN"
             tvHeaderTitle.text = "Historique"
             tabAutoContainer.visibility = View.GONE
             tabHistoriqueContainer.visibility = View.VISIBLE
@@ -403,6 +439,7 @@ class MainActivity : AppCompatActivity() {
         draftWindowDays = account.autoWindowDays.coerceIn(1, 7)
         draftDepotId = account.defaultDepotId
         draftDepotName = account.defaultDepotName
+        draftDepotNameAr = account.defaultDepotNameAr
 
         suppressSwitchCallbacks = true
         switchAutoReserve.isChecked = draftAutoReserve
@@ -413,7 +450,13 @@ class MainActivity : AppCompatActivity() {
 
         tvSelectedRestaurantName.text = draftDepotName.ifBlank {
             if (draftDepotId > 0) "Restaurant #$draftDepotId"
-            else "Sélection automatique au prochain cycle"
+            else "Sélectionner un restaurant..."
+        }
+        if (draftDepotNameAr.isNotBlank() && draftDepotNameAr != draftDepotName) {
+            tvSelectedRestaurantArabic.text = draftDepotNameAr
+            tvSelectedRestaurantArabic.visibility = View.VISIBLE
+        } else {
+            tvSelectedRestaurantArabic.visibility = View.GONE
         }
 
         if (account.needsReauth) {
@@ -425,29 +468,41 @@ class MainActivity : AppCompatActivity() {
             cardReauthBanner.visibility = View.GONE
         }
 
+        updateAutoBannerState()
         renderDayCircles()
-        renderWindowChips()
-        updateAccountPill()
+        updateHeaderState()
         updateResilienceCard()
     }
 
-    private fun updateAccountPill() {
-        val acc = activeAccount ?: return
-        val allAccounts = store.getAccounts()
-        val display = acc.displayName()
-        val words = display.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val initials = when {
-            words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase()
-            display.length >= 2 -> display.take(2).uppercase()
-            else -> display.take(1).uppercase().ifEmpty { "E" }
+    private fun updateAutoBannerState() {
+        tvAutoStatusSubtitle.text = if (draftAutoReserve) {
+            "Active · On s’occupe de vos repas."
+        } else {
+            "En pause · Activez pour automatiser."
         }
-        tvAccountInitials.text = initials
-        tvActiveAccountName.text = display
-        val autoLabel = if (acc.bgAutoReserve) "Auto actif" else "Auto en pause"
-        tvActiveAccountMeta.text = "${acc.username} • ${allAccounts.size} compte(s) • $autoLabel"
+        llResilienceActions.visibility = if (draftAutoReserve) View.VISIBLE else View.GONE
+    }
 
+    private fun updateHeaderState() {
+        val acc = activeAccount
+        val allAccounts = store.getAccounts()
+        val baseEyebrow = if (currentTab == TAB_AUTO) {
+            "VOTRE PILOTE AUTOMATIQUE"
+        } else {
+            "VOTRE SUIVI AU QUOTIDIEN"
+        }
+        tvHeaderEyebrow.text = if (allAccounts.size > 1 && acc != null) {
+            "$baseEyebrow · ${acc.displayName().uppercase()}"
+        } else {
+            baseEyebrow
+        }
         val anyNeedsReauth = allAccounts.any { it.needsReauth }
-        tvAccountAlertDot.visibility = if (anyNeedsReauth) View.VISIBLE else View.GONE
+        btnHeaderAccounts.setColorFilter(
+            ContextCompat.getColor(
+                this,
+                if (anyNeedsReauth) R.color.warning_text else R.color.text_secondary
+            )
+        )
     }
 
     private fun renderDayCircles() {
@@ -462,74 +517,101 @@ class MainActivity : AppCompatActivity() {
             }
         }
         tvDaysSummary.text = when {
-            draftDays.isEmpty() -> "Aucun jour sélectionné (0j/7)"
+            draftDays.containsAll(listOf(7, 1, 2, 3, 4)) &&
+                !draftDays.contains(5) && !draftDays.contains(6) ->
+                "Du dimanche au jeudi · week-end désactivé"
             draftDays.size == 7 -> "Tous les jours de la semaine (7j/7)"
-            draftDays.containsAll(listOf(7, 1, 2, 3, 4)) && draftDays.size == 5 ->
-                "Dimanche à Jeudi (5j/7)"
-            else -> "${draftDays.size} jour(s) actif(s) / 7"
-        }
-    }
-
-    private fun renderWindowChips() {
-        for ((daysVal, tv) in windowButtons) {
-            val selected = draftWindowDays == daysVal
-            if (selected) {
-                tv.setBackgroundResource(R.drawable.bg_pill_mint)
-                tv.setTextColor(ContextCompat.getColor(this, R.color.primary_dark))
-            } else {
-                tv.setBackgroundResource(R.drawable.bg_card_surface)
-                tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            }
+            else -> "${draftDays.size} jour(s) actif(s) par semaine"
         }
     }
 
     private fun updateResilienceCard() {
         val acc = activeAccount ?: return
+        updateAutoBannerState()
         val enabledFallback = store.getAutoReserveEnabledAccounts().isNotEmpty()
-        styleChip(tvChipWorkManager, enabledFallback, "Planificateur actif ✓", "Planificateur inactif")
+        styleChip(
+            tvChipWorkManager,
+            ok = draftAutoReserve && enabledFallback,
+            okText = "Planificateur actif ✓",
+            failText = if (draftAutoReserve) "Planification..." else "Planificateur en pause"
+        )
         lifecycleScope.launch {
             val scheduled = withContext(Dispatchers.IO) {
                 WorkScheduler.isPeriodicWorkScheduled(applicationContext) || enabledFallback
             }
             if (!isFinishing && !isDestroyed) {
-                styleChip(tvChipWorkManager, scheduled, "Planificateur actif ✓", "Planificateur inactif")
+                styleChip(
+                    tvChipWorkManager,
+                    ok = draftAutoReserve && scheduled,
+                    okText = "Planificateur actif ✓",
+                    failText = if (draftAutoReserve) "Planification..." else "Planificateur en pause"
+                )
             }
         }
-        styleChip(tvChipNotifications, DeviceHelper.isNotificationGranted(this), "Notifications ✓", "Notifications !")
-        styleChip(tvChipBattery, DeviceHelper.isBatteryOptimizationIgnored(this), "Batterie libre ✓", "Batterie restreinte")
+        styleChip(
+            tvChipNotifications,
+            ok = DeviceHelper.isNotificationGranted(this),
+            okText = "Notifications ✓",
+            failText = "Activer notifications !"
+        )
+        styleChip(
+            tvChipBattery,
+            ok = DeviceHelper.isBatteryOptimizationIgnored(this),
+            okText = "Batterie libre ✓",
+            failText = "Autoriser batterie !"
+        )
 
-        val timeStr = acc.lastBgRunTime.ifBlank { store.getGlobalLastBgRunTime() }.ifBlank { "Aucune" }
+        val timeStr = acc.lastBgRunTime.ifBlank { store.getGlobalLastBgRunTime() }
         val msgStr = acc.lastBgRunMessage.ifBlank { store.getGlobalLastBgRunMessage() }
-            .ifBlank { "En attente du prochain cycle automatique." }
         val statusStr = acc.lastBgRunStatus.ifBlank { store.getGlobalLastBgRunStatus() }
 
-        tvLastCheckTime.text = "Dernière vérification : $timeStr"
-        tvLastCheckMessage.text = msgStr
-        val colorRes = when (statusStr) {
-            "error" -> R.color.error_text
-            "partial" -> R.color.warning_text
-            "success" -> R.color.success_text
-            else -> R.color.text_secondary
+        cardBackgroundResilience.setBackgroundResource(
+            if (statusStr == "error") R.drawable.bg_card_resilience_error else R.drawable.bg_card_resilience
+        )
+
+        if (timeStr.isBlank() && msgStr.isBlank()) {
+            cardResilienceInnerStatus.visibility = View.GONE
+        } else {
+            cardResilienceInnerStatus.visibility = View.VISIBLE
+            if (timeStr.isNotBlank()) {
+                tvLastCheckTime.visibility = View.VISIBLE
+                tvLastCheckTime.text = "Dernière vérification : $timeStr"
+            } else {
+                tvLastCheckTime.visibility = View.GONE
+            }
+            if (msgStr.isNotBlank()) {
+                tvLastCheckMessage.visibility = View.VISIBLE
+                tvLastCheckMessage.text = msgStr
+                val colorRes = when (statusStr) {
+                    "error" -> R.color.error_text
+                    "partial" -> R.color.warning_text
+                    else -> R.color.success_text
+                }
+                tvLastCheckMessage.setTextColor(ContextCompat.getColor(this, colorRes))
+            } else {
+                tvLastCheckMessage.visibility = View.GONE
+            }
         }
-        tvLastCheckMessage.setTextColor(ContextCompat.getColor(this, colorRes))
     }
 
     private fun styleChip(tv: TextView, ok: Boolean, okText: String, failText: String) {
         if (ok) {
             tv.text = okText
-            tv.setBackgroundResource(R.drawable.bg_pill_badge_success)
+            tv.setBackgroundResource(R.drawable.bg_chip_ok)
             tv.setTextColor(ContextCompat.getColor(this, R.color.success_text))
         } else {
             tv.text = failText
-            tv.setBackgroundResource(R.drawable.bg_pill_badge_warning)
+            tv.setBackgroundResource(R.drawable.bg_chip_warn)
             tv.setTextColor(ContextCompat.getColor(this, R.color.warning_text))
         }
     }
 
-    private fun persistDraftPreferences(): StoredAccount? {
+    private fun persistDraftPreferences(showWarningOnEmptyMeals: Boolean = true): StoredAccount? {
         val current = activeAccount ?: return null
         if (draftMeals.isEmpty()) {
-            showToast("Sélectionnez au moins un repas.")
+            if (showWarningOnEmptyMeals) {
+                showToast("Sélectionnez au moins un repas.")
+            }
             return null
         }
         val updated = store.updateReservationPrefs(
@@ -539,18 +621,19 @@ class MainActivity : AppCompatActivity() {
             defaultMeals = draftMeals.toList(),
             activeDays = draftDays.toList(),
             autoWindowDays = draftWindowDays,
-            bgAutoReserve = draftAutoReserve
+            bgAutoReserve = draftAutoReserve,
+            defaultDepotNameAr = draftDepotNameAr
         ) ?: return null
 
         activeAccount = updated
         WorkScheduler.syncPeriodicSchedule(applicationContext, store)
-        updateAccountPill()
+        updateHeaderState()
         updateResilienceCard()
         return updated
     }
 
     private fun runReserveNowForActiveAccount() {
-        val acc = persistDraftPreferences() ?: return
+        val acc = persistDraftPreferences(showWarningOnEmptyMeals = true) ?: return
         btnReserveNow.isEnabled = false
         pbReserveNow.visibility = View.VISIBLE
 
@@ -608,12 +691,11 @@ class MainActivity : AppCompatActivity() {
             pbHistoryLoading.visibility = View.GONE
             store.getAccount(acc.id)?.let {
                 activeAccount = it
-                updateAccountPill()
+                updateHeaderState()
             }
 
             result.onSuccess { list ->
                 historySyncTime = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-                tvHistoryLastSync.text = historySyncTime
                 renderHistoryList(list)
             }.onFailure { err ->
                 tvHistoryError.text = when (err) {
@@ -626,9 +708,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderHistoryList(reservations: List<Reservation>) {
-        val monthPrefix = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
-        val monthCount = reservations.count { it.dateReserve.startsWith(monthPrefix) }
-        tvHistoryMonthCount.text = monthCount.toString()
+        val acc = activeAccount
+        tvHistoryMonthCount.text = reservations.size.toString()
+
+        val storedBgTime = acc?.lastBgRunTime.orEmpty().ifBlank { store.getGlobalLastBgRunTime() }
+        val syncDisplay = when {
+            historySyncTime.isNotBlank() -> historySyncTime
+            storedBgTime.contains(" ") -> storedBgTime.substringAfterLast(" ")
+            storedBgTime.isNotBlank() -> storedBgTime
+            else -> ""
+        }
+        if (syncDisplay.isNotBlank()) {
+            tvHistoryLastSync.text = syncDisplay
+            tvHistoryLastSyncLabel.text = "Dernière synchro"
+        } else {
+            tvHistoryLastSync.text = "—"
+            tvHistoryLastSyncLabel.text = "Aucune synchro auto"
+        }
 
         llHistoryGroups.removeAllViews()
         if (reservations.isEmpty()) {
@@ -642,52 +738,63 @@ class MainActivity : AppCompatActivity() {
 
         val inputFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val frenchFmt = SimpleDateFormat("EEEE d MMMM", Locale.FRENCH)
+        val todayCal = Calendar.getInstance()
+        val tomorrowCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
+        val todayStr = inputFmt.format(todayCal.time)
+        val tomorrowStr = inputFmt.format(tomorrowCal.time)
 
         for ((dateStr, items) in grouped) {
             val headerRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(4, 18, 4, 8)
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(8))
             }
-            val prettyDate = try {
-                val parsed = inputFmt.parse(dateStr)
-                if (parsed != null) frenchFmt.format(parsed) else dateStr
-            } catch (_: Exception) {
-                dateStr
+            val prettyDate = when (dateStr) {
+                todayStr -> "Aujourd’hui"
+                tomorrowStr -> "Demain"
+                else -> try {
+                    val parsed = inputFmt.parse(dateStr)
+                    if (parsed != null) frenchFmt.format(parsed) else dateStr
+                } catch (_: Exception) {
+                    dateStr
+                }
             }
 
             val tvDateLeft = TextView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 text = prettyDate
                 setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-                textSize = 15f
+                textSize = 17f
                 setTypeface(null, android.graphics.Typeface.BOLD)
             }
             val tvDateRight = TextView(this).apply {
                 text = dateStr
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
-                textSize = 12f
+                textSize = 11f
             }
             headerRow.addView(tvDateLeft)
             headerRow.addView(tvDateRight)
             llHistoryGroups.addView(headerRow)
 
             val groupCard = LinearLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, 0, dp(18)) }
                 orientation = LinearLayout.VERTICAL
                 setBackgroundResource(R.drawable.bg_card_surface)
-                setPadding(16, 12, 16, 12)
             }
 
             val sortedItems = items.sortedBy { it.menuType }
             sortedItems.forEachIndexed { idx, res ->
-                val row = buildReservationRow(res)
-                groupCard.addView(row)
+                groupCard.addView(buildReservationRow(res))
                 if (idx < sortedItems.size - 1) {
                     val divider = View(this).apply {
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             dp(1)
-                        ).apply { setMargins(0, dp(10), 0, dp(10)) }
-                        setBackgroundColor(ContextCompat.getColor(context, R.color.border))
+                        ).apply { setMargins(dp(16), 0, dp(16), 0) }
+                        setBackgroundColor(0xFFEDF0EF.toInt())
                     }
                     groupCard.addView(divider)
                 }
@@ -700,7 +807,7 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(4))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
         }
 
         val barColor = when (res.menuType) {
@@ -709,10 +816,11 @@ class MainActivity : AppCompatActivity() {
             else -> R.color.meal_dinner
         }
         val colorBar = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(4), dp(36)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(4), dp(28)).apply {
                 setMargins(0, 0, dp(12), 0)
             }
-            setBackgroundColor(ContextCompat.getColor(context, barColor))
+            setBackgroundResource(R.drawable.bg_stripe_rounded)
+            backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(context, barColor))
         }
         row.addView(colorBar)
 
@@ -728,22 +836,25 @@ class MainActivity : AppCompatActivity() {
         val tvFr = TextView(this).apply {
             text = res.mealTypeFr
             setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-            textSize = 15f
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            textSize = 14f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         val tvAr = TextView(this).apply {
             setPadding(dp(8), 0, 0, 0)
             text = res.mealTypeAr
             setTextColor(ContextCompat.getColor(context, barColor))
-            textSize = 13f
+            textSize = 12f
         }
         titleRow.addView(tvFr)
         titleRow.addView(tvAr)
 
         val tvDepot = TextView(this).apply {
-            text = res.depotFr.ifBlank { res.depotAr }.ifBlank { draftDepotName.ifBlank { "Restaurant universitaire" } }
+            setPadding(0, dp(2), 0, 0)
+            text = res.depotFr.ifBlank { res.depotAr }.ifBlank { draftDepotName.ifBlank { "Restaurant" } }
             setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
-            textSize = 12f
+            textSize = 11f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         infoCol.addView(titleRow)
         infoCol.addView(tvDepot)
@@ -754,20 +865,21 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(4), dp(10), dp(4))
             text = "✓ Réservé"
             setTextColor(ContextCompat.getColor(context, R.color.success_text))
-            textSize = 11f
+            textSize = 10f
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
         row.addView(tvBadge)
 
         if (res.canDelete) {
             val btnDelete = ImageButton(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
                     setMargins(dp(4), 0, 0, 0)
                 }
+                setPadding(dp(4), dp(4), dp(4), dp(4))
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 setImageResource(R.drawable.ic_delete)
                 setColorFilter(ContextCompat.getColor(context, R.color.text_secondary))
-                contentDescription = "Annuler cette réservation"
+                contentDescription = "Annuler"
                 setOnClickListener { confirmCancelReservation(res) }
             }
             row.addView(btnDelete)
@@ -905,9 +1017,17 @@ class MainActivity : AppCompatActivity() {
             onSelect = { chosen ->
                 draftDepotId = chosen.id
                 draftDepotName = chosen.primaryTitle()
+                draftDepotNameAr = chosen.nameAR
                 tvSelectedRestaurantName.text = draftDepotName
-                persistDraftPreferences()
+                if (draftDepotNameAr.isNotBlank() && draftDepotNameAr != draftDepotName) {
+                    tvSelectedRestaurantArabic.text = draftDepotNameAr
+                    tvSelectedRestaurantArabic.visibility = View.VISIBLE
+                } else {
+                    tvSelectedRestaurantArabic.visibility = View.GONE
+                }
+                persistDraftPreferences(showWarningOnEmptyMeals = false)
                 sheet.dismiss()
+                showToast("Restaurant sélectionné : $draftDepotName")
             }
         )
         rv.adapter = adapter
@@ -983,7 +1103,7 @@ class MainActivity : AppCompatActivity() {
                     showUpdateDialog(release)
                 } else {
                     tvUpdateCheckStatus.text = "Votre application est déjà à jour (v${BuildConfig.VERSION_NAME})."
-                    showToast("Vous utilisez déjà la dernière version.")
+                    showToast("✓ Vous utilisez déjà la dernière version (v${BuildConfig.VERSION_NAME}) !")
                 }
             }.onFailure {
                 tvUpdateCheckStatus.text = "Vérification impossible (vérifiez votre connexion)."
@@ -995,14 +1115,15 @@ class MainActivity : AppCompatActivity() {
         latestRelease = release
         btnHeaderUpdate.visibility = View.VISIBLE
         cardUpdateBanner.visibility = View.VISIBLE
-        tvUpdateBannerTitle.text = "Mise à jour disponible : v${release.version}"
+        tvUpdateBannerTitle.text = "Nouvelle version disponible (v${release.version})"
         val sizeMb = if (release.apkSizeBytes > 0) {
             " (~%.1f Mo)".format(release.apkSizeBytes / (1024f * 1024f))
         } else {
             ""
         }
         tvUpdateBannerBody.text = "Téléchargez et installez v${release.version}$sizeMb directement dans l'application."
-        tvUpdateCheckStatus.text = "Nouvelle version v${release.version} disponible !"
+        tvUpdateCheckStatus.text = "Mise à jour v${release.version} prête"
+        tvUpdateCheckStatus.setTextColor(ContextCompat.getColor(this, R.color.warning_text))
     }
 
     private fun showUpdateDialog(release: ReleaseInfo) {
@@ -1018,11 +1139,11 @@ class MainActivity : AppCompatActivity() {
         } else {
             ""
         }
-        tvSubtitle.text = "Version ${release.version}$sizeText (vérification SHA-256 incluse)"
+        tvSubtitle.text = "v${BuildConfig.VERSION_NAME} → v${release.version}$sizeText (SHA-256 vérifié)"
         tvNotes.text = release.releaseNotes.ifBlank { "Nouvelle mise à jour de WebEtu Resto." }
 
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Mise à jour v${release.version}")
+            .setTitle("Mise à jour disponible !")
             .setView(view)
             .setNegativeButton("Plus tard", null)
             .setNeutralButton("Page GitHub") { _, _ ->

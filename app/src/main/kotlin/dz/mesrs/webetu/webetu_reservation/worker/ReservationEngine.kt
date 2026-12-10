@@ -187,8 +187,9 @@ class ReservationEngine(
                         message = msg
                     )
                 }
-                depotId = restaurants.first().id
-                depotName = restaurants.first().primaryTitle()
+                val firstResto = restaurants.first()
+                depotId = firstResto.id
+                depotName = firstResto.primaryTitle()
                 accountStore.updateReservationPrefs(
                     id = account.id,
                     defaultDepotId = depotId,
@@ -196,7 +197,8 @@ class ReservationEngine(
                     defaultMeals = account.defaultMeals,
                     activeDays = account.activeDays,
                     autoWindowDays = account.autoWindowDays,
-                    bgAutoReserve = account.bgAutoReserve
+                    bgAutoReserve = account.bgAutoReserve,
+                    defaultDepotNameAr = firstResto.nameAR
                 )
             }
 

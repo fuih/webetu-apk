@@ -2,6 +2,10 @@
 
 Application Android native légère (Kotlin + Material 3) pour l'automatisation des réservations de repas universitaires (PROGRES / ONOU) en Algérie.
 
+## Nouveautés de la v2.0.1
+
+- **Interface fidèle à la v1.4.1** : suppression du sélecteur de compte en double sous l'en-tête, alignement 1-à-1 des cartes, interrupteurs et jours de la semaine, et déplacement de l'ascenseur au bord droit sans chevauchement.
+
 ## Nouveautés de la v2.0.0
 
 - **Application 100 % native Kotlin** : remplacement complet du moteur Flutter afin de réduire la taille de l'APK à environ 3 à 5 Mo (APK universel unique compatible arm64, armv7 et x86_64), avec démarrage instantané et consommation mémoire minimale.

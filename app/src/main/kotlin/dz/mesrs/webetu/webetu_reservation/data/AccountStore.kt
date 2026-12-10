@@ -211,11 +211,13 @@ class AccountStore(
         defaultMeals: List<Int>,
         activeDays: List<Int>,
         autoWindowDays: Int,
-        bgAutoReserve: Boolean
+        bgAutoReserve: Boolean,
+        defaultDepotNameAr: String = ""
     ): StoredAccount? = mutateAccount(id) { acc ->
         acc.copy(
             defaultDepotId = defaultDepotId,
             defaultDepotName = defaultDepotName,
+            defaultDepotNameAr = defaultDepotNameAr,
             defaultMeals = defaultMeals.filter { it in 1..3 }.distinct(),
             activeDays = activeDays.filter { it in 1..7 }.distinct(),
             autoWindowDays = autoWindowDays.coerceIn(1, 7),
