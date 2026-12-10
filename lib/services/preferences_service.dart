@@ -19,6 +19,7 @@ class PreferencesService {
   static const String _keyStudentUuid = 'webetu_student_uuid';
   static const String _keyStudentContext = 'webetu_student_context';
   static const String _keyLastAlertTimestamp = 'webetu_last_alert_ts';
+  static const String _keyOemAutoStartConfirmed = 'webetu_oem_autostart_confirmed';
 
   final SharedPreferences _prefs;
 
@@ -76,6 +77,12 @@ class PreferencesService {
 
   Future<void> setLastAlertTimestamp(int epochMs) async {
     await _prefs.setInt(_keyLastAlertTimestamp, epochMs);
+  }
+
+  bool get isOemAutoStartConfirmed => _prefs.getBool(_keyOemAutoStartConfirmed) ?? false;
+
+  Future<void> setOemAutoStartConfirmed(bool confirmed) async {
+    await _prefs.setBool(_keyOemAutoStartConfirmed, confirmed);
   }
 
   Future<void> clearSession() async {

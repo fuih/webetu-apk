@@ -2,20 +2,20 @@
 
 Application Android conçue avec Flutter pour automatiser la réservation quotidienne des repas universitaires sur **WebEtu (PROGRES / ONOU)**.
 
-> **English Overview:** Offline-resilient Flutter Android app automating daily Algerian university meal reservations (**WebEtu / PROGRES & ONOU**). Includes Android WorkManager background scheduling, automatic PROGRES mirror failover (`progres.mesrs.dz` ↔ `api-webetu.mesrs.dz`), silent ONOU token refresh, and local-only credential storage (no third-party server). Prebuilt APKs are in [Releases](https://github.com/fuih/webetu-apk/releases).
-
 ---
 
 ## Téléchargement (APK)
 
 Les fichiers APK prêts à installer sont disponibles dans la section **Releases** :
 
-- **[`WebEtu-Resto-v1.3.1-arm64.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.3.1/WebEtu-Resto-v1.3.1-arm64.apk)** (~18 Mo — **recommandé** pour la majorité des smartphones Android récents)
-- **[`WebEtu-Resto-v1.3.1-universal.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.3.1/WebEtu-Resto-v1.3.1-universal.apk)** (~51 Mo — compatible avec tous les appareils Android)
+- **[`WebEtu-Resto-v1.4.0-arm64.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.0/WebEtu-Resto-v1.4.0-arm64.apk)** (~18 Mo — **recommandé** pour la majorité des smartphones Android récents)
+- **[`WebEtu-Resto-v1.4.0-universal.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.0/WebEtu-Resto-v1.4.0-universal.apk)** (~51 Mo — compatible avec tous les appareils Android)
 
-> 🔧 **Correctif urgent v1.3.1 (Connexion PROGRES rétablie)** :
-> - **Basculement automatique PROGRES (`progres.mesrs.dz` ↔ `api-webetu.mesrs.dz`)** : corrige l'erreur `Connection closed before full header was received` causée par la panne du proxy MESRS sur `api-webetu.mesrs.dz`. L'application utilise automatiquement le serveur fonctionnel (`progres.mesrs.dz`) et bascule automatiquement en cas de panne de l'un des deux miroirs.
-> - **Inclut toutes les améliorations v1.3.0** : double vérification directe sur ONOU, renouvellement silencieux du token ONOU compatible 2FA, planification toutes les 4h, alertes et bouton de test arrière-plan.
+> ✨ **Nouveautés v1.4.0** :
+> - **Nouveau logo officiel & icône adaptative Android** : nouvelle icône WebEtu Resto personnalisée sur l'écran d'accueil, l'écran de démarrage et la connexion.
+> - **Vérification automatique des mises à jour GitHub** : détecte automatiquement les nouvelles versions sur GitHub Releases (et bouton manuel *Vérifier*) et ouvre directement la page GitHub pour télécharger le nouvel APK.
+> - **Écran d'autorisations obligatoires** : guide l'utilisateur pour accorder toutes les autorisations nécessaires (Notifications, Batterie sans restriction, et Démarrage automatique sur Xiaomi / OEM) avant d'utiliser l'application.
+> - **Affichage propre du nom du restaurant** : suppression de la duplication du nom arabe dans la carte restaurant.
 
 ---
 

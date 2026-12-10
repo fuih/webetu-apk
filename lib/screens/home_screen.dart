@@ -8,7 +8,9 @@ import '../services/webetu_api_service.dart';
 import '../services/preferences_service.dart';
 import '../services/background_service.dart';
 import '../services/reservation_engine.dart';
+import '../services/update_service.dart';
 import 'login_screen.dart';
+import 'permissions_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final WebetuApiService apiService;
@@ -56,6 +58,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // Real-time reservation feedback items
   String? _lastExecutionSummary;
 
+  // GitHub release update check state
+  AppUpdateInfo? _availableUpdate;
+  String _appVersion = '1.4.0';
+  bool _isCheckingUpdate = false;
+  bool _hasShownUpdateDialog = false;
+
   @override
   void initState() {
     super.initState();
@@ -85,22 +93,166 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _refreshOnResume() async {
     await widget.prefsService.reload();
     await _loadBackgroundDiagnostics();
-    if (mounted) {
-      setState(() {
-        _isBackgroundEnabled = widget.prefsService.isBackgroundAutoReserveEnabled;
-      });
+    if (!mounted) return;
+
+    // If user revoked required Notifications or Battery permission in Android settings,
+    // send them back to the mandatory Permissions Gate screen.
+    if (!_areNotificationsAllowed || !_isBatteryUnrestricted) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PermissionsGateScreen(
+            apiService: widget.apiService,
+            prefsService: widget.prefsService,
+            studentContext: widget.studentContext,
+          ),
+        ),
+      );
+      return;
     }
+
+    setState(() {
+      _isBackgroundEnabled = widget.prefsService.isBackgroundAutoReserveEnabled;
+    });
     await _loadReservations(silent: true);
   }
 
   Future<void> _loadInitialData() async {
     await widget.prefsService.reload();
+    final version = await BackgroundReservationService.getAppVersion();
+    if (mounted) {
+      setState(() => _appVersion = version);
+    }
     await Future.wait([
       _loadRestaurants(),
       _loadReservations(),
       _loadBackgroundDiagnostics(),
     ]);
     await _runForegroundSafetyNetIfNeeded();
+    // Silent non-blocking GitHub release check
+    _checkForUpdates(manual: false);
+  }
+
+  Future<void> _checkForUpdates({required bool manual}) async {
+    if (_isCheckingUpdate) return;
+    if (manual && mounted) {
+      setState(() => _isCheckingUpdate = true);
+    }
+    try {
+      final info = manual
+          ? await UpdateService.checkForUpdate()
+          : await UpdateService.checkForUpdateSilently();
+
+      if (!mounted || info == null) return;
+
+      setState(() {
+        _appVersion = info.currentVersion;
+        _availableUpdate = info.hasUpdate ? info : null;
+      });
+
+      if (info.hasUpdate) {
+        if (manual || !_hasShownUpdateDialog) {
+          _hasShownUpdateDialog = true;
+          await _showUpdateDialog(info);
+        }
+      } else if (manual) {
+        _showSnackbar('✓ Vous utilisez déjà la dernière version (v${info.currentVersion}) !');
+      }
+    } catch (e) {
+      if (manual && mounted) {
+        _showSnackbar(
+          e.toString().replaceFirst(RegExp(r'^Exception:\s*'), ''),
+          isError: true,
+        );
+      }
+    } finally {
+      if (manual && mounted) {
+        setState(() => _isCheckingUpdate = false);
+      }
+    }
+  }
+
+  Future<void> _showUpdateDialog(AppUpdateInfo info) async {
+    final notesPreview = info.releaseNotes.isEmpty
+        ? 'Une nouvelle version est disponible sur GitHub avec des améliorations et correctifs.'
+        : (info.releaseNotes.length > 360
+            ? '${info.releaseNotes.substring(0, 360).trim()}...'
+            : info.releaseNotes);
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFDDF4ED),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.system_update_rounded, color: Color(0xFF00796B), size: 22),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Mise à jour disponible !',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF172E2B)),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF5EC),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  'v${info.currentVersion}  →  v${info.latestVersion}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF2E7D32),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                notesPreview,
+                style: const TextStyle(fontSize: 12.5, color: Color(0xFF47645D), height: 1.4),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Plus tard', style: TextStyle(color: Color(0xFF637571))),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF00796B),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final ok = await UpdateService.openReleasePage(info.releaseUrl);
+              if (!ok && mounted) {
+                _showSnackbar('Impossible d\'ouvrir le navigateur. Visitez github.com/fuih/webetu-apk', isError: true);
+              }
+            },
+            label: const Text('Télécharger sur GitHub'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadBackgroundDiagnostics() async {
@@ -817,6 +969,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ],
             ),
           ),
+          if (_availableUpdate != null)
+            IconButton(
+              icon: const Icon(Icons.system_update_rounded, color: Color(0xFFE65100)),
+              tooltip: 'Mise à jour v${_availableUpdate!.latestVersion}',
+              onPressed: () => _showUpdateDialog(_availableUpdate!),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded, color: Color(0xFF00796B)),
             tooltip: 'Actualiser',
@@ -862,6 +1020,51 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // 0. GitHub Update Banner (only visible when a newer release exists on GitHub)
+            if (_availableUpdate != null) ...[
+              InkWell(
+                onTap: () => UpdateService.openReleasePage(_availableUpdate!.releaseUrl),
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF3E0),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFFFB74D)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.system_update_rounded, color: Color(0xFFE65100), size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Nouvelle version disponible (v${_availableUpdate!.latestVersion})',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFFE65100),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            const Text(
+                              'Appuyez ici pour télécharger depuis GitHub →',
+                              style: TextStyle(fontSize: 11.5, color: Color(0xFF8D4E00)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.open_in_new_rounded, color: Color(0xFFE65100), size: 18),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+
             // 1. Banner "Réservation Automatique" (Node 2:215)
             Container(
               decoration: BoxDecoration(
@@ -1025,14 +1228,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            _selectedRestaurant?.displayName ?? 'Sélectionner un restaurant...',
+                            _selectedRestaurant?.shortName ?? 'Sélectionner un restaurant...',
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 15,
                               color: Color(0xFF172E2B),
                             ),
                           ),
-                          if (_selectedRestaurant != null && _selectedRestaurant!.nameAr.isNotEmpty)
+                          if (_selectedRestaurant != null &&
+                              _selectedRestaurant!.nameAr.isNotEmpty &&
+                              _selectedRestaurant!.nameFr.isNotEmpty)
                             Text(
                               _selectedRestaurant!.nameAr,
                               textDirection: TextDirection.rtl,
@@ -1100,6 +1305,71 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               ),
             ],
+
+            const SizedBox(height: 16),
+
+            // Version & Manual GitHub Update Check Row
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE0E7E5)),
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.asset('assets/app_logo.png', width: 28, height: 28),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'WebEtu Resto v$_appVersion',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF172E2B),
+                          ),
+                        ),
+                        Text(
+                          _availableUpdate != null
+                              ? 'Mise à jour v${_availableUpdate!.latestVersion} prête'
+                              : 'Mises à jour via GitHub',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: _availableUpdate != null
+                                ? const Color(0xFFE65100)
+                                : const Color(0xFF637571),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isCheckingUpdate ? null : () => _checkForUpdates(manual: true),
+                    icon: _isCheckingUpdate
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00796B)),
+                          )
+                        : const Icon(Icons.system_update_alt_rounded, size: 16, color: Color(0xFF00796B)),
+                    label: Text(
+                      _isCheckingUpdate ? 'Vérif...' : 'Vérifier',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF00796B),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
             const SizedBox(height: 16),
           ],

@@ -5,6 +5,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
+import 'preferences_service.dart';
 import 'reservation_engine.dart';
 import 'webetu_api_service.dart';
 
@@ -256,5 +257,50 @@ class BackgroundReservationService {
     try {
       await _platform.invokeMethod('openAppSettings');
     } catch (_) {}
+  }
+
+  /// Opens Android App Notification Settings directly
+  static Future<void> openNotificationSettings() async {
+    try {
+      await _platform.invokeMethod('openNotificationSettings');
+    } catch (_) {}
+  }
+
+  /// Reads the installed APK's versionName (from pubspec.yaml / Android PackageManager)
+  static Future<String> getAppVersion() async {
+    try {
+      final res = await _platform.invokeMethod<String>('getAppVersion');
+      if (res != null && res.trim().isNotEmpty) return res.trim();
+    } catch (_) {}
+    return '1.4.0';
+  }
+
+  /// Opens an external HTTPS URL in the user's default browser (e.g. GitHub Release page)
+  static Future<bool> openUrl(String url) async {
+    try {
+      final res = await _platform.invokeMethod<bool>('openUrl', {'url': url});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Checks whether the user has granted ALL required permissions to use the app reliably
+  /// (Notifications + Unrestricted Battery + OEM AutoStart confirmation on restricted OEMs).
+  static Future<bool> hasAllRequiredPermissions(PreferencesService prefs) async {
+    try {
+      final results = await Future.wait<bool>([
+        areNotificationsEnabled(),
+        isBatteryOptimizationIgnored(),
+        isRestrictedOem(),
+      ]);
+      final notifOk = results[0];
+      final batteryOk = results[1];
+      final restrictedOem = results[2];
+      final autoStartOk = !restrictedOem || prefs.isOemAutoStartConfirmed;
+      return notifOk && batteryOk && autoStartOk;
+    } catch (_) {
+      return true;
+    }
   }
 }

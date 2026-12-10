@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../services/webetu_api_service.dart';
 import '../services/preferences_service.dart';
+import '../services/background_service.dart';
 import 'home_screen.dart';
+import 'permissions_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   final WebetuApiService apiService;
@@ -102,16 +104,26 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       }
 
+      final hasPerms = await BackgroundReservationService.hasAllRequiredPermissions(
+        widget.prefsService,
+      );
+
       if (!mounted) return;
 
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
-          builder: (_) => HomeScreen(
-            apiService: widget.apiService,
-            prefsService: widget.prefsService,
-            studentContext: studentCtx,
-          ),
+          builder: (_) => hasPerms
+              ? HomeScreen(
+                  apiService: widget.apiService,
+                  prefsService: widget.prefsService,
+                  studentContext: studentCtx,
+                )
+              : PermissionsGateScreen(
+                  apiService: widget.apiService,
+                  prefsService: widget.prefsService,
+                  studentContext: studentCtx,
+                ),
         ),
       );
     } on MfaRequiredException catch (e) {
@@ -161,15 +173,24 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     // Header Logo & Titles
                     Container(
-                      padding: const EdgeInsets.all(16),
+                      width: 88,
+                      height: 88,
                       decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
+                        borderRadius: BorderRadius.circular(22),
+                        boxShadow: [
+                          BoxShadow(
+                            color: theme.colorScheme.primary.withValues(alpha: 0.25),
+                            blurRadius: 18,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
                       ),
-                      child: Icon(
-                        Icons.restaurant_rounded,
-                        size: 56,
-                        color: theme.colorScheme.primary,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(22),
+                        child: Image.asset(
+                          'assets/app_logo.png',
+                          fit: BoxFit.cover,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 16),

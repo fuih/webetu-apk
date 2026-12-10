@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:webetu_reservation/models/student_context.dart';
 import 'package:webetu_reservation/services/reservation_engine.dart';
+import 'package:webetu_reservation/services/update_service.dart';
 import 'package:webetu_reservation/services/webetu_api_service.dart';
 
 class _SentNotification {
@@ -683,5 +684,41 @@ void main() {
     expect(api.baseProgres, 'https://api-webetu.mesrs.dz');
     expect(api.isAuthenticated, isTrue);
     expect(ctx.uuid, 'uuid-99');
+  });
+
+  test('14. UpdateService SemVer comparison handles v-prefixes, build numbers, and multi-digit versions', () {
+    expect(UpdateService.isVersionNewer('v1.4.0', '1.3.1'), isTrue);
+    expect(UpdateService.isVersionNewer('v1.10.0', '1.9.9'), isTrue);
+    expect(UpdateService.isVersionNewer('2.0.0', '1.9.9'), isTrue);
+    expect(UpdateService.isVersionNewer('v1.4.0', '1.4.0'), isFalse);
+    expect(UpdateService.isVersionNewer('v1.4.0', '1.4.0+6'), isFalse);
+    expect(UpdateService.isVersionNewer('v1.3.1', '1.4.0'), isFalse);
+  });
+
+  test('15. UpdateService detects newer GitHub release and extracts release page URL', () async {
+    final client = MockClient((req) async {
+      expect(req.url.toString(), UpdateService.latestReleaseApiUrl);
+      expect(req.headers['User-Agent'], isNotEmpty);
+      return _jsonResp({
+        'tag_name': 'v1.5.0',
+        'name': 'WebEtu Resto v1.5.0',
+        'body': 'New features and fixes',
+        'html_url': 'https://github.com/fuih/webetu-apk/releases/tag/v1.5.0',
+      });
+    });
+
+    final info = await UpdateService.checkForUpdate(
+      client: client,
+      currentVersionOverride: '1.4.0',
+    );
+    expect(info.hasUpdate, isTrue);
+    expect(info.latestVersion, '1.5.0');
+    expect(info.releaseUrl, 'https://github.com/fuih/webetu-apk/releases/tag/v1.5.0');
+
+    final sameInfo = await UpdateService.checkForUpdate(
+      client: client,
+      currentVersionOverride: '1.5.0',
+    );
+    expect(sameInfo.hasUpdate, isFalse);
   });
 }

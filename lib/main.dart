@@ -8,6 +8,8 @@ import 'services/preferences_service.dart';
 import 'services/background_service.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/permissions_screen.dart';
+import 'models/student_context.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -103,6 +105,29 @@ class _SplashScreenState extends State<SplashScreen> {
     _checkAutoLogin();
   }
 
+  Future<void> _navigateAfterAuth(StudentContext studentCtx) async {
+    final hasPerms = await BackgroundReservationService.hasAllRequiredPermissions(
+      widget.prefsService,
+    );
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => hasPerms
+            ? HomeScreen(
+                apiService: widget.apiService,
+                prefsService: widget.prefsService,
+                studentContext: studentCtx,
+              )
+            : PermissionsGateScreen(
+                apiService: widget.apiService,
+                prefsService: widget.prefsService,
+                studentContext: studentCtx,
+              ),
+      ),
+    );
+  }
+
   Future<void> _checkAutoLogin() async {
     final remember = widget.prefsService.rememberMe;
     final user = widget.prefsService.savedUsername;
@@ -136,17 +161,7 @@ class _SplashScreenState extends State<SplashScreen> {
         if (status == SessionStatus.refreshed && widget.apiService.onouToken != null) {
           await widget.prefsService.updateOnouToken(widget.apiService.onouToken!);
         }
-        if (!mounted) return;
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => HomeScreen(
-              apiService: widget.apiService,
-              prefsService: widget.prefsService,
-              studentContext: savedCtx,
-            ),
-          ),
-        );
+        await _navigateAfterAuth(savedCtx);
         return;
       }
     }
@@ -166,18 +181,7 @@ class _SplashScreenState extends State<SplashScreen> {
           );
         }
 
-        if (!mounted) return;
-
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => HomeScreen(
-              apiService: widget.apiService,
-              prefsService: widget.prefsService,
-              studentContext: studentCtx,
-            ),
-          ),
-        );
+        await _navigateAfterAuth(studentCtx);
         return;
       } catch (_) {
         // Fallback to login screen (e.g. if 2FA code is needed or password changed)
@@ -206,15 +210,24 @@ class _SplashScreenState extends State<SplashScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              padding: const EdgeInsets.all(20),
+              width: 104,
+              height: 104,
               decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                shape: BoxShape.circle,
+                borderRadius: BorderRadius.circular(26),
+                boxShadow: [
+                  BoxShadow(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.25),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
               ),
-              child: Icon(
-                Icons.restaurant_rounded,
-                size: 64,
-                color: theme.colorScheme.primary,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(26),
+                child: Image.asset(
+                  'assets/app_logo.png',
+                  fit: BoxFit.cover,
+                ),
               ),
             ),
             const SizedBox(height: 20),
