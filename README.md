@@ -1,74 +1,29 @@
-# WebEtu Resto — Application Android (Flutter)
+# WebEtu Resto
 
-Application Android conçue avec Flutter pour automatiser la réservation quotidienne des repas universitaires sur **WebEtu (PROGRES / ONOU)**.
+Application Android native légère (Kotlin + Material 3) pour l'automatisation des réservations de repas universitaires (PROGRES / ONOU) en Algérie.
 
----
+## Nouveautés de la v2.0.0
 
-## Téléchargement (APK)
+- **Application 100 % native Kotlin** : remplacement complet du moteur Flutter afin de réduire la taille de l'APK à environ 3 à 5 Mo (APK universel unique compatible arm64, armv7 et x86_64), avec démarrage instantané et consommation mémoire minimale.
+- **Multi-comptes sur le même appareil** : enregistrez et basculez entre plusieurs comptes étudiants (pratique pour aider un proche ou un ami sur iPhone). Chaque compte conserve son propre restaurant, ses repas, ses jours actifs et son état de réservation automatique.
+- **Exécution séquentielle et isolée en arrière-plan** : Android WorkManager exécute automatiquement toutes les 4 heures chaque compte activé avec une session isolée, une vérification en 2 passes sur les serveurs ONOU et une reprise automatique après perte de réseau.
+- **Mise à jour intégrée avec vérification SHA-256** : vérification directe sur GitHub Releases, téléchargement de l'APK directement dans l'application avec barre de progression et contrôle d'empreinte SHA-256 avant installation.
+- **Sécurité renforcée** :
+  - Validation stricte des certificats HTTPS standard du système Android.
+  - Chiffrement des mots de passe et jetons PROGRES / ONOU au repos via Android Keystore (AES-256-GCM).
+- **Mise à niveau transparente depuis la v1.x** : conservation de l'identifiant d'application (`versionCode = 10000`), nettoyage automatique des anciennes tâches Flutter WorkManager et migration automatique des préférences et identifiants.
 
-Les fichiers APK prêts à installer sont disponibles dans la section **Releases** :
+## Limite importante concernant la 2FA (Multi-comptes)
 
-- **[`WebEtu-Resto-v1.4.1-arm64.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.1/WebEtu-Resto-v1.4.1-arm64.apk)** (~19 Mo — **recommandé** pour la majorité des smartphones Android récents)
-- **[`WebEtu-Resto-v1.4.1-universal.apk`](https://github.com/fuih/webetu-apk/releases/download/v1.4.1/WebEtu-Resto-v1.4.1-universal.apk)** (~50 Mo — compatible avec tous les appareils Android)
+Si le compte d'un proche utilise la double authentification (2FA), le renouvellement silencieux du jeton ONOU reste actif tant que la session PROGRES est acceptée par le serveur. En cas d'expiration de la session PROGRES, une alerte ciblée s'affiche et votre proche devra vous transmettre son nouveau code 2FA à 6 chiffres pour reconnecter son compte.
 
-> **Nouveautés v1.4.1** :
-> - **Validation du système de mise à jour GitHub** : vérification automatique au démarrage et bouton manuel *Vérifier* renvoyant directement vers la dernière release GitHub.
-> - **Nouveau logo officiel & icône adaptative Android** : icône WebEtu Resto personnalisée sur l'écran d'accueil, le démarrage, la connexion et les autorisations.
-> - **Écran d'autorisations obligatoires** : Notifications, Batterie sans restriction et Démarrage automatique (Xiaomi / OEM) requis pour garantir la réservation en arrière-plan.
+## Note pour les builds personnels
 
----
+Pour installer une mise à jour par-dessus les versions existantes sans désinstallation préalable, utilisez la même clé de signature Android (`~/.android/debug.keystore`) et pensez à sauvegarder ce fichier si vous changez de machine.
 
-## Fonctionnalités
-
-### Connexion PROGRES & ONOU
-- Authentification avec votre matricule BAC et votre mot de passe PROGRES.
-- Option **« Se souvenir de moi »** : vos identifiants restent enregistrés uniquement en local sur votre téléphone (aucun serveur tiers).
-- Récupération automatique de vos informations étudiantes (DIA, wilaya, résidence).
-
-### Onglet « Auto » — Réservation automatique
-- **Activation en un geste** : un seul interrupteur active la réservation quotidienne en arrière-plan via Android WorkManager.
-- **Choix des repas** : sélection libre entre Petit-déjeuner (فطور), Déjeuner (غداء) et Dîner (عشاء).
-- **Jours actifs** : choix des jours de la semaine (du dimanche au jeudi par défaut).
-- **Choix du restaurant** : liste des restaurants universitaires disponibles pour votre compte, avec recherche en français et en arabe.
-- **Gestion du hors-ligne** : si le téléphone n'a pas de connexion à l'heure prévue, la tâche attend automatiquement le retour du Wi-Fi ou de la 4G pour effectuer la réservation.
-- **Réservation immédiate** : bouton dédié pour lancer une réservation tout de suite sans attendre le prochain passage automatique.
-
-### Onglet « Historique » — Suivi des réservations
-- Compteur de repas réservés et heure de la dernière synchronisation.
-- Filtres rapides (*Tous*, *Réservés*, *À vérifier*).
-- Liste regroupée par date (*Aujourd'hui*, *Demain*, etc.) avec possibilité d'annuler les réservations encore modifiables.
-
----
-
-## Remarque importante (Réseau)
-
-Les serveurs PROGRES / ONOU bloquent les connexions provenant d'adresses IP étrangères. L'application doit donc être utilisée depuis une connexion algérienne (Wi-Fi local ou 4G), sans VPN actif.
-
----
-
-## Compiler l'APK
-
-Prérequis : [Flutter SDK](https://docs.flutter.dev/get-started/install) et Android SDK installés.
+## Tests et compilation
 
 ```bash
-flutter pub get
-
-# APK léger ARM64 (~19 Mo — recommandé pour la majorité des smartphones)
-flutter build apk --split-per-abi
-
-# Ou APK universel (~52 Mo — compatible toutes architectures)
-flutter build apk --release
+./gradlew testDebugUnitTest
+./gradlew assembleRelease
 ```
-
-Les fichiers générés se trouvent dans :
-- `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`
-- `build/app/outputs/flutter-apk/app-release.apk`
-
----
-
-## Installation sur Android
-
-1. Transférez le fichier `.apk` sur votre téléphone.
-2. Ouvrez-le depuis le gestionnaire de fichiers.
-3. Autorisez l'installation d'applications provenant de cette source si Android vous le demande.
-4. Installez l'application, connectez-vous avec vos identifiants WebEtu, choisissez votre restaurant et activez la réservation automatique.
