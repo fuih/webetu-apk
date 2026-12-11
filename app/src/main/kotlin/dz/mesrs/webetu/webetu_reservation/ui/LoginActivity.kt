@@ -2,6 +2,8 @@ package dz.mesrs.webetu.webetu_reservation.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.widget.CheckBox
 import android.widget.ImageButton
@@ -65,13 +67,26 @@ class LoginActivity : AppCompatActivity() {
 
         val prefill = intent.getStringExtra(EXTRA_PREFILL_USERNAME).orEmpty().trim()
         if (prefill.isNotEmpty()) {
-            etUsername.setText(prefill)
-            store.getAccount(prefill)?.let { existing ->
-                if (existing.password.isNotEmpty()) {
-                    etPassword.setText(existing.password)
+            val existing = store.getAccount(prefill)
+            etUsername.setText(existing?.username ?: prefill)
+            existing?.let { acc ->
+                if (acc.password.isNotEmpty()) {
+                    etPassword.setText(acc.password)
                 }
             }
         }
+
+        etUsername.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (mfaContainer.visibility == View.VISIBLE) {
+                    mfaContainer.visibility = View.GONE
+                    etMfaCode.setText("")
+                    tvLoginError.visibility = View.GONE
+                }
+            }
+        })
 
         btnLogin.setOnClickListener { attemptLogin() }
     }
@@ -142,7 +157,7 @@ class LoginActivity : AppCompatActivity() {
                         needsReauth = false
                     )
 
-                    store.upsertAccount(savedAccount, setActive = true)
+                    store.upsertAccount(savedAccount, setActive = true, preservePasswordIfBlank = false)
                     WorkScheduler.syncPeriodicSchedule(applicationContext, store)
                     Result.success(savedAccount)
                 } catch (e: Throwable) {
@@ -150,6 +165,7 @@ class LoginActivity : AppCompatActivity() {
                 }
             }
 
+            if (isFinishing || isDestroyed) return@launch
             setLoading(false)
             outcome.onSuccess {
                 val next = if (!DeviceHelper.areMandatoryPermissionsGranted(this@LoginActivity, store)) {

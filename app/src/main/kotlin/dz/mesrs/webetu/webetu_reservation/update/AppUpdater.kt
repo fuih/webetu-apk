@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -30,7 +31,10 @@ class AppUpdater(
             "User-Agent" to "WebEtuResto-Updater/$currentVersion"
         )
         val resp = transport.execute("GET", GITHUB_LATEST_RELEASE_URL, headers, null, 12_000)
-        if (resp.statusCode !in 200..299 || resp.body.isBlank()) {
+        if (resp.statusCode !in 200..299) {
+            throw IOException("GitHub API HTTP ${resp.statusCode}")
+        }
+        if (resp.body.isBlank()) {
             return null
         }
         val info = parseReleaseJson(resp.body) ?: return null

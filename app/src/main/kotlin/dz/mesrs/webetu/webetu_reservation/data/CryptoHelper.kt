@@ -91,7 +91,14 @@ class AndroidKeyStoreCipher(
 
     override fun encrypt(plaintext: String): String {
         if (plaintext.isEmpty()) return ""
-        val key = getOrCreateKey()
+        return try {
+            encryptWithKey(plaintext, getOrCreateKey(forceRecreate = false))
+        } catch (_: Exception) {
+            encryptWithKey(plaintext, getOrCreateKey(forceRecreate = true))
+        }
+    }
+
+    private fun encryptWithKey(plaintext: String, key: SecretKey): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
@@ -113,7 +120,7 @@ class AndroidKeyStoreCipher(
             val iv = payload.copyOfRange(0, GCM_IV_LENGTH)
             val ciphertext = payload.copyOfRange(GCM_IV_LENGTH, payload.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(forceRecreate = false), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         } catch (_: Exception) {
             ""
@@ -121,10 +128,19 @@ class AndroidKeyStoreCipher(
     }
 
     @Synchronized
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(forceRecreate: Boolean = false): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        val existing = keyStore.getKey(keyAlias, null) as? SecretKey
-        if (existing != null) return existing
+        if (forceRecreate) {
+            runCatching { keyStore.deleteEntry(keyAlias) }
+        } else {
+            val existing = try {
+                keyStore.getKey(keyAlias, null) as? SecretKey
+            } catch (_: Exception) {
+                runCatching { keyStore.deleteEntry(keyAlias) }
+                null
+            }
+            if (existing != null) return existing
+        }
 
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         val spec = KeyGenParameterSpec.Builder(

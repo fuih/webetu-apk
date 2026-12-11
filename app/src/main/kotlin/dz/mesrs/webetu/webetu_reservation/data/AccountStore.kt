@@ -148,15 +148,19 @@ class AccountStore(
     }
 
     @Synchronized
-    fun upsertAccount(account: StoredAccount, setActive: Boolean = true): StoredAccount {
+    fun upsertAccount(
+        account: StoredAccount,
+        setActive: Boolean = true,
+        preservePasswordIfBlank: Boolean = true
+    ): StoredAccount {
         val list = getAccounts().toMutableList()
         val idx = list.indexOfFirst { it.id == account.id || it.username == account.username }
         val normalized = if (idx >= 0) {
-            // Preserve existing non-empty password/settings if an update omits password
+            // Preserve existing non-empty password if an update omits password (unless explicitly cleared)
             val existing = list[idx]
             account.copy(
                 id = existing.id,
-                password = account.password.ifEmpty { existing.password }
+                password = if (preservePasswordIfBlank) account.password.ifEmpty { existing.password } else account.password
             )
         } else {
             account
@@ -222,6 +226,20 @@ class AccountStore(
             activeDays = activeDays.filter { it in 1..7 }.distinct(),
             autoWindowDays = autoWindowDays.coerceIn(1, 7),
             bgAutoReserve = bgAutoReserve
+        )
+    }
+
+    @Synchronized
+    fun updateDefaultDepot(
+        id: String,
+        defaultDepotId: Int,
+        defaultDepotName: String,
+        defaultDepotNameAr: String = ""
+    ): StoredAccount? = mutateAccount(id) { acc ->
+        acc.copy(
+            defaultDepotId = defaultDepotId,
+            defaultDepotName = defaultDepotName,
+            defaultDepotNameAr = defaultDepotNameAr
         )
     }
 

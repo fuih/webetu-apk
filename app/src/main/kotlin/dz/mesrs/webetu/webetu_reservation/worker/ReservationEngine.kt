@@ -170,13 +170,12 @@ class ReservationEngine(
 
         return try {
             val session = ensureActiveSession(account, client)
-            val ctx = session.context
 
             // Resolve default depot automatically if not yet chosen by user
             var depotId = account.defaultDepotId
             var depotName = account.defaultDepotName
             if (depotId <= 0) {
-                val restaurants = withOnouRecovery(account, client, ctx) { client.getRestaurants(it) }
+                val restaurants = withOnouRecovery(account, client, session) { client.getRestaurants(it) }
                 if (restaurants.isEmpty()) {
                     val msg = "Aucun restaurant disponible pour ce compte."
                     accountStore.updateBgRunResult(account.id, nowStr, "error", msg)
@@ -190,14 +189,10 @@ class ReservationEngine(
                 val firstResto = restaurants.first()
                 depotId = firstResto.id
                 depotName = firstResto.primaryTitle()
-                accountStore.updateReservationPrefs(
+                accountStore.updateDefaultDepot(
                     id = account.id,
                     defaultDepotId = depotId,
                     defaultDepotName = depotName,
-                    defaultMeals = account.defaultMeals,
-                    activeDays = account.activeDays,
-                    autoWindowDays = account.autoWindowDays,
-                    bgAutoReserve = account.bgAutoReserve,
                     defaultDepotNameAr = firstResto.nameAR
                 )
             }
@@ -219,7 +214,7 @@ class ReservationEngine(
                 )
             }
 
-            val initialReservations = withOnouRecovery(account, client, ctx) { client.getReservations(it) }
+            val initialReservations = withOnouRecovery(account, client, session) { client.getReservations(it) }
             val existingKeys = initialReservations.map { it.dateReserve to it.menuType }.toHashSet()
 
             val results = ArrayList<ReservationResultItem>()
@@ -244,7 +239,7 @@ class ReservationEngine(
                             )
                         )
                     } else {
-                        val itemResult = withOnouRecovery(account, client, ctx) {
+                        val itemResult = withOnouRecovery(account, client, session) {
                             client.bookMeal(it, day.dateStr, mealType, depotId)
                         }
                         if (itemResult.alreadyReserved) {
@@ -264,7 +259,7 @@ class ReservationEngine(
             var newlyVerifiedCount = 0
             if (newlyAttemptedSuccess > 0) {
                 var verifiedReservations = try {
-                    withOnouRecovery(account, client, ctx) { client.getReservations(it) }
+                    withOnouRecovery(account, client, session) { client.getReservations(it) }
                 } catch (_: Exception) {
                     null
                 }
@@ -282,12 +277,12 @@ class ReservationEngine(
                             Thread.sleep(verifyRetryDelayMs)
                         }
                         for (missing in unconfirmedSlots) {
-                            withOnouRecovery(account, client, ctx) {
+                            withOnouRecovery(account, client, session) {
                                 client.bookMeal(it, missing.date, missing.mealType, depotId)
                             }
                         }
                         val reVerified = try {
-                            withOnouRecovery(account, client, ctx) { client.getReservations(it) }
+                            withOnouRecovery(account, client, session) { client.getReservations(it) }
                         } catch (_: Exception) {
                             null
                         }
@@ -397,7 +392,7 @@ class ReservationEngine(
     }
 
     private data class ActiveSession(
-        val context: StudentContext
+        var context: StudentContext
     )
 
     private fun ensureActiveSession(account: StoredAccount, client: WebetuApiClient): ActiveSession {
@@ -457,16 +452,16 @@ class ReservationEngine(
     private fun <T> withOnouRecovery(
         account: StoredAccount,
         client: WebetuApiClient,
-        currentCtx: StudentContext,
+        session: ActiveSession,
         block: (StudentContext) -> T
     ): T {
         return try {
-            block(currentCtx)
+            block(session.context)
         } catch (_: TokenExpiredException) {
             try {
-                val newOnou = client.loginOnou(currentCtx)
+                val newOnou = client.loginOnou(session.context)
                 accountStore.updateTokens(account.id, onouToken = newOnou)
-                block(currentCtx)
+                block(session.context)
             } catch (_: TokenExpiredException) {
                 if (account.password.isBlank()) {
                     throw TokenExpiredException("Session expirée et mot de passe non enregistré.")
@@ -474,6 +469,7 @@ class ReservationEngine(
                 val login = client.loginProgres(account.username, account.password)
                 val refreshedCtx = client.fetchStudentContext(login.uuid)
                 val refreshedOnou = client.loginOnou(refreshedCtx)
+                session.context = refreshedCtx
                 accountStore.updateTokens(
                     id = account.id,
                     progresToken = login.token,
@@ -492,7 +488,7 @@ class ReservationEngine(
         client.onouToken = account.onouToken.ifBlank { null }
         client.fetchConfiguration()
         val session = ensureActiveSession(account, client)
-        return withOnouRecovery(account, client, session.context) { ctx ->
+        return withOnouRecovery(account, client, session) { ctx ->
             client.getRestaurants(ctx)
         }
     }
@@ -501,8 +497,9 @@ class ReservationEngine(
         val client = clientFactory()
         client.progresToken = account.progresToken.ifBlank { null }
         client.onouToken = account.onouToken.ifBlank { null }
+        client.fetchConfiguration()
         val session = ensureActiveSession(account, client)
-        val list = withOnouRecovery(account, client, session.context) { ctx ->
+        val list = withOnouRecovery(account, client, session) { ctx ->
             client.getReservations(ctx)
         }
         return list to session.context
@@ -512,8 +509,9 @@ class ReservationEngine(
         val client = clientFactory()
         client.progresToken = account.progresToken.ifBlank { null }
         client.onouToken = account.onouToken.ifBlank { null }
+        client.fetchConfiguration()
         val session = ensureActiveSession(account, client)
-        return withOnouRecovery(account, client, session.context) { ctx ->
+        return withOnouRecovery(account, client, session) { ctx ->
             client.cancelReservation(ctx, reservationId)
         }
     }

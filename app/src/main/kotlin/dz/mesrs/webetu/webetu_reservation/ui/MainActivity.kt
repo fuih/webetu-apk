@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private var currentTab = TAB_AUTO
     private var latestRelease: ReleaseInfo? = null
     private var historySyncTime: String = ""
+    private var historyRequestSeq = 0L
     private var suppressSwitchCallbacks = false
 
     // Draft preferences for active account
@@ -472,6 +473,40 @@ class MainActivity : AppCompatActivity() {
         renderDayCircles()
         updateHeaderState()
         updateResilienceCard()
+        backfillRestaurantNameIfNeeded(account)
+    }
+
+    private fun backfillRestaurantNameIfNeeded(acc: StoredAccount) {
+        if (acc.defaultDepotId <= 0 || acc.defaultDepotName.isNotBlank()) return
+        lifecycleScope.launch {
+            val match = withContext(Dispatchers.IO) {
+                runCatching {
+                    val depots = ReservationEngine(store, { WebetuApiClient() })
+                        .fetchRestaurantsWithRecovery(acc)
+                    depots.firstOrNull { it.id == acc.defaultDepotId }
+                }.getOrNull()
+            } ?: return@launch
+
+            val updated = store.updateDefaultDepot(
+                id = acc.id,
+                defaultDepotId = match.id,
+                defaultDepotName = match.primaryTitle(),
+                defaultDepotNameAr = match.nameAR
+            )
+            if (isFinishing || isDestroyed || activeAccount?.id != acc.id) return@launch
+            if (updated != null) {
+                activeAccount = updated
+            }
+            draftDepotName = match.primaryTitle()
+            draftDepotNameAr = match.nameAR
+            tvSelectedRestaurantName.text = draftDepotName
+            if (draftDepotNameAr.isNotBlank() && draftDepotNameAr != draftDepotName) {
+                tvSelectedRestaurantArabic.text = draftDepotNameAr
+                tvSelectedRestaurantArabic.visibility = View.VISIBLE
+            } else {
+                tvSelectedRestaurantArabic.visibility = View.GONE
+            }
+        }
     }
 
     private fun updateAutoBannerState() {
@@ -643,11 +678,14 @@ class MainActivity : AppCompatActivity() {
                     .runForAccount(acc, isBackground = false)
             }
 
+            if (isFinishing || isDestroyed) return@launch
             btnReserveNow.isEnabled = true
             pbReserveNow.visibility = View.GONE
 
-            store.getAccount(acc.id)?.let { loadAccountIntoUi(it) }
-            refreshHistory(silent = true)
+            if (activeAccount?.id == acc.id) {
+                store.getAccount(acc.id)?.let { loadAccountIntoUi(it) }
+                refreshHistory(silent = true)
+            }
 
             MaterialAlertDialogBuilder(this@MainActivity)
                 .setTitle(
@@ -672,6 +710,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshHistory(silent: Boolean) {
         val acc = activeAccount ?: return
+        val reqSeq = ++historyRequestSeq
         if (!silent) {
             pbHistoryLoading.visibility = View.VISIBLE
         }
@@ -687,6 +726,9 @@ class MainActivity : AppCompatActivity() {
                     Result.failure(e)
                 }
             }
+
+            if (isFinishing || isDestroyed) return@launch
+            if (reqSeq != historyRequestSeq || activeAccount?.id != acc.id) return@launch
 
             pbHistoryLoading.visibility = View.GONE
             store.getAccount(acc.id)?.let {
@@ -903,8 +945,11 @@ class MainActivity : AppCompatActivity() {
                                 .cancelWithRecovery(acc, res.id)
                         }.getOrDefault(false)
                     }
-                    showToast(if (ok) "Réservation annulée." else "Impossible d'annuler ce repas.")
-                    refreshHistory(silent = false)
+                    if (isFinishing || isDestroyed) return@launch
+                    if (activeAccount?.id == acc.id) {
+                        showToast(if (ok) "Réservation annulée." else "Impossible d'annuler ce repas.")
+                        refreshHistory(silent = false)
+                    }
                 }
             }
             .show()
@@ -1052,6 +1097,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             pb.visibility = View.GONE
+            if (isFinishing || isDestroyed || !sheet.isShowing) return@launch
             result.onSuccess { list ->
                 allRestaurants = list
                 adapter.submitList(list)
@@ -1083,6 +1129,7 @@ class MainActivity : AppCompatActivity() {
             val release = withContext(Dispatchers.IO) {
                 runCatching { AppUpdater().checkForUpdate(BuildConfig.VERSION_NAME) }.getOrNull()
             }
+            if (isFinishing || isDestroyed) return@launch
             if (release != null) {
                 applyAvailableUpdate(release)
             }
@@ -1096,6 +1143,7 @@ class MainActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.IO) {
                 runCatching { AppUpdater().checkForUpdate(BuildConfig.VERSION_NAME) }
             }
+            if (isFinishing || isDestroyed) return@launch
             btnCheckUpdates.isEnabled = true
             result.onSuccess { release ->
                 if (release != null) {
@@ -1157,11 +1205,41 @@ class MainActivity : AppCompatActivity() {
 
         dialog.show()
 
+        val apkTarget = File(File(cacheDir, "updates"), release.apkFileName ?: "WebEtu-Resto-update.apk")
+        var readyApkFile: File? = null
+
         val posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         posBtn.setOnClickListener {
             if (release.apkDownloadUrl == null) {
                 DeviceHelper.openUrlInBrowser(this, release.releaseUrl)
                 dialog.dismiss()
+                return@setOnClickListener
+            }
+
+            val cachedFile = readyApkFile ?: apkTarget.takeIf { file ->
+                val expectedSha = release.expectedSha256
+                file.exists() && expectedSha != null &&
+                    runCatching { AppUpdater.verifySha256(file, expectedSha) }.getOrDefault(false)
+            }
+            if (cachedFile != null && cachedFile.exists()) {
+                val installAttempt = runCatching {
+                    DeviceHelper.installApkFile(this@MainActivity, cachedFile)
+                }
+                installAttempt.onSuccess { launched ->
+                    if (launched) {
+                        dialog.dismiss()
+                    } else {
+                        posBtn.isEnabled = true
+                        posBtn.text = "Installer"
+                        progressContainer.visibility = View.VISIBLE
+                        pbApkDownload.progress = 100
+                        tvApkProgressLabel.text = "Autorisez les applis inconnues puis appuyez sur Installer."
+                    }
+                }.onFailure { err ->
+                    posBtn.isEnabled = true
+                    progressContainer.visibility = View.VISIBLE
+                    tvApkProgressLabel.text = "Erreur : ${err.message ?: "installation impossible"}"
+                }
                 return@setOnClickListener
             }
 
@@ -1172,28 +1250,38 @@ class MainActivity : AppCompatActivity() {
             tvApkProgressLabel.text = "Connexion à GitHub..."
 
             lifecycleScope.launch {
-                val apkTarget = File(File(cacheDir, "updates"), release.apkFileName ?: "WebEtu-Resto-update.apk")
                 val dlResult = withContext(Dispatchers.IO) {
                     runCatching {
                         AppUpdater().downloadAndVerifyApk(release, apkTarget) { pct ->
                             runOnUiThread {
-                                pbApkDownload.progress = pct
-                                tvApkProgressLabel.text = "Téléchargement : $pct%"
+                                if (!isFinishing && !isDestroyed && dialog.isShowing) {
+                                    pbApkDownload.progress = pct
+                                    tvApkProgressLabel.text = "Téléchargement : $pct%"
+                                }
                             }
                         }
                     }
                 }
 
+                if (isFinishing || isDestroyed) return@launch
                 dialog.setCancelable(true)
                 dlResult.onSuccess { downloadedFile ->
+                    readyApkFile = downloadedFile
                     tvApkProgressLabel.text = "Vérification SHA-256 réussie — lancement..."
-                    val launched = DeviceHelper.installApkFile(this@MainActivity, downloadedFile)
-                    if (launched) {
-                        dialog.dismiss()
-                    } else {
+                    val installAttempt = runCatching {
+                        DeviceHelper.installApkFile(this@MainActivity, downloadedFile)
+                    }
+                    installAttempt.onSuccess { launched ->
+                        if (launched) {
+                            dialog.dismiss()
+                        } else {
+                            posBtn.isEnabled = true
+                            posBtn.text = "Installer"
+                            tvApkProgressLabel.text = "Autorisez les applis inconnues puis appuyez sur Installer."
+                        }
+                    }.onFailure { err ->
                         posBtn.isEnabled = true
-                        posBtn.text = "Installer"
-                        tvApkProgressLabel.text = "Autorisez les applis inconnues puis appuyez sur Installer."
+                        tvApkProgressLabel.text = "Erreur : ${err.message ?: "installation impossible"}"
                     }
                 }.onFailure { err ->
                     posBtn.isEnabled = true

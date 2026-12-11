@@ -64,7 +64,7 @@ object DeviceHelper {
     }
 
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
@@ -117,17 +117,14 @@ object DeviceHelper {
     }
 
     fun openAutoStartSettings(activity: Activity) {
-        val pm = activity.packageManager
         for (comp in AUTOSTART_COMPONENTS) {
             try {
                 val intent = Intent().apply {
                     component = comp
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-                    activity.startActivity(intent)
-                    return
-                }
+                activity.startActivity(intent)
+                return
             } catch (_: Exception) {
                 // Try next vendor screen
             }
@@ -174,17 +171,21 @@ object DeviceHelper {
                 return false
             }
         }
-        val uri = FileProvider.getUriForFile(
-            activity,
-            "${BuildConfig.APPLICATION_ID}.fileprovider",
-            apkFile
-        )
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            val uri = FileProvider.getUriForFile(
+                activity,
+                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(installIntent)
+            true
+        } catch (e: Exception) {
+            throw IllegalStateException("Impossible de lancer l'installateur Android.", e)
         }
-        activity.startActivity(installIntent)
-        return true
     }
 }

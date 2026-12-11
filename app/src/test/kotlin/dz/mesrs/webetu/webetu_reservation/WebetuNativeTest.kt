@@ -15,6 +15,8 @@ import dz.mesrs.webetu.webetu_reservation.network.HttpResponse
 import dz.mesrs.webetu.webetu_reservation.network.HttpTransport
 import dz.mesrs.webetu.webetu_reservation.network.InvalidCredentialsException
 import dz.mesrs.webetu.webetu_reservation.network.MfaRequiredException
+import dz.mesrs.webetu.webetu_reservation.network.NetworkServerException
+import dz.mesrs.webetu.webetu_reservation.network.UrlConnectionHttpTransport
 import dz.mesrs.webetu.webetu_reservation.network.WebetuApiClient
 import dz.mesrs.webetu.webetu_reservation.update.AppUpdater
 import dz.mesrs.webetu.webetu_reservation.worker.NotificationDispatcher
@@ -31,6 +33,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.ObjectOutputStream
+import java.net.InetSocketAddress
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -1119,5 +1122,298 @@ class WebetuNativeTest {
         val repairedAcc = store.getAccount("202334440000")!!
         assertEquals(25, repairedAcc.studentContext?.wilayaId)
         assertEquals("repaired.onou.jwt", repairedAcc.onouToken)
+    }
+
+    // 25. UrlConnectionHttpTransport sends DELETE with JSON body + Content-Length and reads empty 401/502 safely
+    @Test
+    fun test25_urlConnectionTransportDeleteWithBodyAndEmptyErrorBody() {
+        var capturedMethod = ""
+        var capturedBody = ""
+        var capturedContentLength: String? = null
+
+        val server = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/delete-meal") { ex ->
+            capturedMethod = ex.requestMethod
+            capturedContentLength = ex.requestHeaders.getFirst("Content-Length")
+            capturedBody = ex.requestBody.bufferedReader(Charsets.UTF_8).readText()
+            val out = """{"deleted":true}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, out.size.toLong())
+            ex.responseBody.use { it.write(out) }
+        }
+        server.createContext("/empty-401") { ex ->
+            ex.sendResponseHeaders(401, -1)
+            ex.close()
+        }
+        server.createContext("/empty-502") { ex ->
+            ex.sendResponseHeaders(502, -1)
+            ex.close()
+        }
+        server.start()
+        try {
+            val port = server.address.port
+            val transport = UrlConnectionHttpTransport()
+            val payload = """{"data":{"token":"abc"}}"""
+            val delResp = transport.execute(
+                method = "DELETE",
+                url = "http://127.0.0.1:$port/delete-meal",
+                headers = mapOf("Content-Type" to "application/json"),
+                body = payload,
+                timeoutMs = 5_000
+            )
+            assertEquals(200, delResp.statusCode)
+            assertEquals("DELETE", capturedMethod)
+            assertEquals(payload, capturedBody)
+            assertEquals(payload.toByteArray(Charsets.UTF_8).size.toString(), capturedContentLength)
+
+            val resp401 = transport.execute("GET", "http://127.0.0.1:$port/empty-401", emptyMap(), null, 5_000)
+            assertEquals(401, resp401.statusCode)
+            assertEquals("", resp401.body)
+
+            val resp502 = transport.execute("GET", "http://127.0.0.1:$port/empty-502", emptyMap(), null, 5_000)
+            assertEquals(502, resp502.statusCode)
+            assertEquals("", resp502.body)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    // 26. HTML maintenance/proxy pages throw NetworkServerException instead of uncaught JSONException
+    @Test
+    fun test26_htmlMaintenancePagesThrowNetworkServerExceptionNotJsonException() {
+        val htmlPage = "<!DOCTYPE html><html><body>502 Bad Gateway</body></html>"
+
+        val loginClient = noDelayClient(FakeTransport { HttpResponse(200, htmlPage) })
+        try {
+            loginClient.loginProgres("2023", "pass")
+            fail("Expected NetworkServerException")
+        } catch (_: NetworkServerException) {
+        }
+
+        val ctxClient = noDelayClient(FakeTransport { HttpResponse(200, htmlPage) }).apply {
+            progresToken = "tok"
+        }
+        try {
+            ctxClient.fetchStudentContext("uuid-1")
+            fail("Expected NetworkServerException")
+        } catch (_: NetworkServerException) {
+        }
+
+        val onouClient = noDelayClient(FakeTransport { HttpResponse(200, htmlPage) }).apply {
+            progresToken = "tok"
+            onouToken = "onou"
+        }
+        try {
+            onouClient.loginOnou(testContext())
+            fail("Expected NetworkServerException")
+        } catch (_: NetworkServerException) {
+        }
+        try {
+            onouClient.getRestaurants(testContext())
+            fail("Expected NetworkServerException")
+        } catch (_: NetworkServerException) {
+        }
+        try {
+            onouClient.getReservations(testContext())
+            fail("Expected NetworkServerException")
+        } catch (_: NetworkServerException) {
+        }
+    }
+
+    // 27. getReservations follows ONOU pagination (meta.last_page) and deduplicates items
+    @Test
+    fun test27_getReservationsFollowsPaginationAndDeduplicates() {
+        val transport = FakeTransport { req ->
+            when {
+                req.url.contains("page=2") -> HttpResponse(
+                    200,
+                    """
+                    {
+                      "data": [
+                        {"id":102,"date_reserve":"2026-12-12","mealtype_fr":"Déjeuner","mealtype_ar":"غداء","candelete":1},
+                        {"id":103,"date_reserve":"2026-12-13","mealtype_fr":"Dîner","mealtype_ar":"عشاء","candelete":1}
+                      ],
+                      "meta":{"current_page":2,"last_page":2}
+                    }
+                    """.trimIndent()
+                )
+                else -> HttpResponse(
+                    200,
+                    """
+                    {
+                      "data": [
+                        {"id":101,"date_reserve":"2026-12-11","mealtype_fr":"Petit-déjeuner","mealtype_ar":"فطور","candelete":0},
+                        {"id":102,"date_reserve":"2026-12-12","mealtype_fr":"Déjeuner","mealtype_ar":"غداء","candelete":1}
+                      ],
+                      "meta":{"current_page":1,"last_page":2}
+                    }
+                    """.trimIndent()
+                )
+            }
+        }
+        val client = noDelayClient(transport).apply {
+            progresToken = "pTok"
+            onouToken = "oTok"
+        }
+        val items = client.getReservations(testContext())
+        assertEquals(3, items.size)
+        assertEquals(listOf(101, 102, 103), items.map { it.id })
+        assertTrue(transport.requests.any { it.url.contains("page=2") })
+    }
+
+    // 28. loginProgres distinguishes missing 2FA code vs wrong/expired 2FA code on HTTP 400
+    @Test
+    fun test28_loginProgresDistinguishesMissingVsWrong2faCode() {
+        val client = noDelayClient(FakeTransport { HttpResponse(400, """{"error":"mfaKey is required"}""") })
+        try {
+            client.loginProgres("2023", "pass", mfaCode = null)
+            fail("Expected MfaRequiredException")
+        } catch (e: MfaRequiredException) {
+            assertTrue(e.message!!.contains("requise"))
+        }
+
+        try {
+            client.loginProgres("2023", "pass", mfaCode = "123456")
+            fail("Expected MfaRequiredException")
+        } catch (e: MfaRequiredException) {
+            assertTrue(e.message!!.contains("invalide"))
+        }
+    }
+
+    // 29. Tier-3 recovery propagates refreshed context and History/Cancel fetch config
+    @Test
+    fun test29_tier3RecoveryPropagatesRefreshedContextAndCallsFetchConfig() {
+        val cal = Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 7, 9, 0, 0) }
+        var configCalls = 0
+        var booked = false
+        val seenBookPayloads = mutableListOf<String>()
+
+        val transport = FakeTransport { req ->
+            when {
+                req.url.contains("/infos/configuration") -> {
+                    configCalls++
+                    HttpResponse(200, "{}")
+                }
+                req.url.contains("/authentication/v1/") -> HttpResponse(200, """{"token":"p-fresh","uuid":"uuid-new"}""")
+                req.url.endsWith("/AnneeAcademiqueEncours") -> HttpResponse(200, """{"id":25}""")
+                req.url.endsWith("/dia") -> HttpResponse(200, """{"id":555,"individuPrenomLatin":"Student","individuNomLatin":"Test"}""")
+                req.url.endsWith("/demandesHebregement") -> HttpResponse(200, """[{"idAnneeAcademique":25,"idResidance":999}]""")
+                req.url.endsWith("/wilayaInscription/555") -> HttpResponse(200, "\"31\"")
+                req.url.contains("/api/loginpwebetu") -> {
+                    val body = JSONObject(req.body.orEmpty())
+                    if (body.optString("token") == "p-expired") {
+                        HttpResponse(401, """{"error":"Invalid login"}""")
+                    } else {
+                        HttpResponse(200, """{"token":"o-fresh"}""")
+                    }
+                }
+                req.url.contains("/api/meal-reservations/student") -> {
+                    if (req.headers["authorization"] != "Bearer o-fresh") {
+                        HttpResponse(401, """{"message":"Unauthenticated."}""")
+                    } else if (!booked) {
+                        HttpResponse(200, """{"data":[]}""")
+                    } else {
+                        assertTrue(req.url.contains("wilaya=31"))
+                        assertTrue(req.url.contains("residence=999"))
+                        HttpResponse(200, """{"data":[{"id":77,"date_reserve":"2026-12-08","menu_type":2,"candelete":1}]}""")
+                    }
+                }
+                req.url.contains("/api/reservemeal/77") -> {
+                    HttpResponse(200, """{"ok":true}""")
+                }
+                req.url.contains("/api/reservemeal") -> {
+                    seenBookPayloads.add(req.body.orEmpty())
+                    booked = true
+                    HttpResponse(200, """{"success":true}""")
+                }
+                else -> HttpResponse(404, "")
+            }
+        }
+
+        val store = AccountStore(InMemoryKeyValueStorage(), PlaintextTestCipher())
+        val acc = store.upsertAccount(
+            StoredAccount(
+                id = "202399990000",
+                username = "202399990000",
+                password = "secret",
+                progresToken = "p-expired",
+                onouToken = "o-expired",
+                studentContext = testContext("uuid-old"),
+                defaultDepotId = 312,
+                defaultMeals = listOf(MealTypes.LUNCH),
+                activeDays = listOf(2),
+                autoWindowDays = 1,
+                bgAutoReserve = true
+            )
+        )
+
+        val engine = ReservationEngine(
+            store,
+            { noDelayClient(transport) },
+            nowMillisProvider = { cal.timeInMillis },
+            verifyRetryDelayMs = 0L
+        )
+        val outcome = engine.runForAccount(acc)
+        assertEquals("success", outcome.status)
+        assertEquals(1, outcome.newlyReservedVerifiedCount)
+        assertEquals(1, seenBookPayloads.size)
+        val bookedJson = JSONObject(seenBookPayloads.first())
+        assertEquals(31, bookedJson.getInt("wilaya"))
+        assertEquals(999, bookedJson.getInt("residence"))
+
+        val updatedAcc = store.getAccount("202399990000")!!
+        val beforeHistConfig = configCalls
+        val hist = engine.fetchHistoryWithRecovery(updatedAcc)
+        assertEquals(1, hist.first.size)
+        assertEquals(beforeHistConfig + 1, configCalls)
+
+        val beforeCancelConfig = configCalls
+        assertTrue(engine.cancelWithRecovery(updatedAcc, 77))
+        assertEquals(beforeCancelConfig + 1, configCalls)
+    }
+
+    // 30. AccountStore updateDefaultDepot preserves prefs and unchecking rememberMe clears password
+    @Test
+    fun test30_accountStoreUpdateDefaultDepotAndRememberMeClearPassword() {
+        val store = AccountStore(InMemoryKeyValueStorage(), PlaintextTestCipher())
+        val initial = store.upsertAccount(
+            StoredAccount(
+                id = "acc1",
+                username = "acc1",
+                password = "saved-password",
+                defaultDepotId = 10,
+                defaultDepotName = "",
+                defaultMeals = listOf(MealTypes.DINNER),
+                activeDays = listOf(7, 2),
+                autoWindowDays = 2,
+                bgAutoReserve = true
+            )
+        )
+        assertEquals("saved-password", initial.password)
+
+        val updatedDepot = store.updateDefaultDepot("acc1", 10, "RU CONSTANTINE", "الإقامة")!!
+        assertEquals("RU CONSTANTINE", updatedDepot.defaultDepotName)
+        assertEquals(listOf(MealTypes.DINNER), updatedDepot.defaultMeals)
+        assertEquals(listOf(7, 2), updatedDepot.activeDays)
+        assertEquals(2, updatedDepot.autoWindowDays)
+        assertTrue(updatedDepot.bgAutoReserve)
+
+        val clearedPwd = store.upsertAccount(
+            updatedDepot.copy(password = ""),
+            setActive = true,
+            preservePasswordIfBlank = false
+        )
+        assertEquals("", clearedPwd.password)
+    }
+
+    // 31. AppUpdater.checkForUpdate throws IOException on HTTP errors instead of claiming up-to-date
+    @Test
+    fun test31_appUpdaterCheckForUpdateThrowsOnHttpError() {
+        val updater = AppUpdater(FakeTransport { HttpResponse(403, """{"message":"API rate limit exceeded"}""") })
+        try {
+            updater.checkForUpdate("2.0.2")
+            fail("Expected IOException")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("403"))
+        }
     }
 }

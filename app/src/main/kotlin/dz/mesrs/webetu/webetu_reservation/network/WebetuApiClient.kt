@@ -42,6 +42,7 @@ class UrlConnectionHttpTransport : HttpTransport {
         body: String?,
         timeoutMs: Int
     ): HttpResponse {
+        val bodyBytes = body?.toByteArray(Charsets.UTF_8)
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = timeoutMs
@@ -51,18 +52,27 @@ class UrlConnectionHttpTransport : HttpTransport {
             for ((k, v) in headers) {
                 setRequestProperty(k, v)
             }
-            if (body != null) {
+            if (bodyBytes != null) {
                 doOutput = true
+                setFixedLengthStreamingMode(bodyBytes.size)
             }
         }
         try {
-            if (body != null) {
+            if (bodyBytes != null) {
                 conn.outputStream.use { os ->
-                    os.write(body.toByteArray(Charsets.UTF_8))
+                    os.write(bodyBytes)
                 }
             }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val stream = if (code in 200..299) {
+                try {
+                    conn.inputStream
+                } catch (_: IOException) {
+                    null
+                }
+            } else {
+                conn.errorStream
+            }
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             return HttpResponse(statusCode = code, body = text)
         } finally {
@@ -276,7 +286,7 @@ class WebetuApiClient(
         val resp = progresRequest("POST", "/api/authentication/v1/", body = payload, requiresAuth = false)
         when (resp.statusCode) {
             in 200..299 -> {
-                val json = JSONObject(resp.body)
+                val json = parseJsonObjectOrThrow(resp.body, "authentification PROGRES")
                 val token = json.optString("token", "").ifEmpty { json.optString("id_token", "") }.trim()
                 val uuid = json.optString("uuid", "").ifEmpty { json.optString("userName", username.trim()) }.trim()
                 if (token.isEmpty()) {
@@ -287,7 +297,10 @@ class WebetuApiClient(
             }
             400 -> {
                 val low = resp.body.lowercase()
-                if (low.contains("mfakey") || low.contains("mfa") || low.contains("required")) {
+                if (low.contains("mfakey") || low.contains("mfa") || low.contains("required") || low.contains("otp")) {
+                    if (!mfaCode.isNullOrBlank()) {
+                        throw MfaRequiredException("Code 2FA invalide ou expiré.")
+                    }
                     throw MfaRequiredException("Double authentification (2FA) requise.")
                 }
                 throw InvalidCredentialsException("Identifiants incorrects ou invalides (400).")
@@ -308,7 +321,7 @@ class WebetuApiClient(
         if (yearResp.statusCode !in 200..299) {
             throw NetworkServerException("Impossible de lire l'année académique (${yearResp.statusCode}).")
         }
-        val yearJson = JSONObject(yearResp.body)
+        val yearJson = parseJsonObjectOrThrow(yearResp.body, "année académique")
         val yearId = yearJson.optInt("id", 0)
         if (yearId == 0) {
             throw NetworkServerException("Année académique introuvable dans PROGRES.")
@@ -368,10 +381,12 @@ class WebetuApiClient(
         }.toString()
 
         val resp = onouRequest("POST", "/api/loginpwebetu", body = body, requiresAuth = false)
-        if (resp.statusCode == 400) {
+        if (resp.statusCode == 400 || resp.statusCode == 422) {
             val low = resp.body.lowercase()
-            if (low.contains("token") || low.contains("expired") || low.contains("unauthorized")) {
-                throw TokenExpiredException("Session PROGRES expirée ou rejetée par ONOU (400).")
+            if (!low.contains("wilaya") &&
+                (low.contains("token") || low.contains("expired") || low.contains("unauthorized") || low.contains("invalid login"))
+            ) {
+                throw TokenExpiredException("Session PROGRES expirée ou rejetée par ONOU (${resp.statusCode}).")
             }
         }
         if (resp.statusCode !in 200..299) {
@@ -383,11 +398,13 @@ class WebetuApiClient(
         val token = if (trimmed.startsWith("\"")) {
             trimmed.removeSurrounding("\"").trim()
         } else if (trimmed.startsWith("{")) {
-            val json = JSONObject(trimmed)
+            val json = parseJsonObjectOrThrow(trimmed, "connexion ONOU")
             json.optString("token", "")
                 .ifEmpty { json.optJSONObject("data")?.optString("token", "").orEmpty() }
                 .ifEmpty { json.optString("accessToken", "") }
                 .trim()
+        } else if (trimmed.startsWith("<")) {
+            throw NetworkServerException("Réponse serveur invalide (connexion ONOU).")
         } else {
             trimmed
         }
@@ -424,13 +441,49 @@ class WebetuApiClient(
             val suffix = if (detail.isNotEmpty()) " : $detail" else ""
             throw NetworkServerException("Erreur lors de la lecture de l'historique (${resp.statusCode})$suffix.")
         }
-        val arr = extractArrayFromKeys(resp.body, listOf("data", "reservations"))
-            ?: return emptyList()
-        val result = ArrayList<Reservation>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            result.add(Reservation.fromJson(obj))
+        val trimmed = resp.body.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val rootObj = when {
+            trimmed.startsWith("{") -> parseJsonObjectOrThrow(trimmed, "historique ONOU")
+            trimmed.startsWith("[") -> {
+                safeJsonArrayOrNull(trimmed)
+                    ?: throw NetworkServerException("Réponse serveur invalide (historique ONOU).")
+                null
+            }
+            else -> throw NetworkServerException("Réponse serveur invalide (historique ONOU).")
         }
+        val firstArr = extractArrayFromKeys(trimmed, listOf("data", "reservations"))
+            ?: return emptyList()
+
+        val result = ArrayList<Reservation>(firstArr.length())
+        val seenKeys = HashSet<String>()
+
+        fun appendArray(arr: JSONArray) {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val r = Reservation.fromJson(obj)
+                val dedupKey = if (r.id > 0) "id:${r.id}" else "${r.dateReserve}|${r.menuType}"
+                if (seenKeys.add(dedupKey)) {
+                    result.add(r)
+                }
+            }
+        }
+
+        appendArray(firstArr)
+
+        val lastPage = rootObj?.optJSONObject("meta")?.optInt("last_page", 1) ?: 1
+        val maxPage = minOf(lastPage, MAX_RESERVATION_PAGES)
+        for (page in 2..maxPage) {
+            val pageResp = onouRequest("GET", "/api/meal-reservations/student?$query&page=$page")
+            if (pageResp.statusCode !in 200..299) {
+                val detail = extractErrorDetail(pageResp.body)
+                val suffix = if (detail.isNotEmpty()) " : $detail" else ""
+                throw NetworkServerException("Erreur lors de la lecture de l'historique (${pageResp.statusCode})$suffix.")
+            }
+            val pageArr = extractArrayFromKeys(pageResp.body, listOf("data", "reservations")) ?: break
+            appendArray(pageArr)
+        }
+
         return result
     }
 
@@ -584,12 +637,44 @@ class WebetuApiClient(
     private fun isDuplicateMessage(lower: String): Boolean =
         DUPLICATE_PATTERNS.any { lower.contains(it) }
 
+    private fun parseJsonObjectOrThrow(body: String, context: String): JSONObject {
+        val trimmed = body.trim()
+        if (!trimmed.startsWith("{")) {
+            throw NetworkServerException("Réponse serveur invalide ($context).")
+        }
+        return try {
+            JSONObject(trimmed)
+        } catch (e: Exception) {
+            throw NetworkServerException("Réponse serveur invalide ($context).", e)
+        }
+    }
+
+    private fun safeJsonObjectOrNull(body: String): JSONObject? {
+        val trimmed = body.trim()
+        if (!trimmed.startsWith("{")) return null
+        return try {
+            JSONObject(trimmed)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun safeJsonArrayOrNull(body: String): JSONArray? {
+        val trimmed = body.trim()
+        if (!trimmed.startsWith("[")) return null
+        return try {
+            JSONArray(trimmed)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun parseFirstJsonObject(body: String): JSONObject? {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return null
         return when {
-            trimmed.startsWith("[") -> JSONArray(trimmed).optJSONObject(0)
-            trimmed.startsWith("{") -> JSONObject(trimmed)
+            trimmed.startsWith("[") -> safeJsonArrayOrNull(trimmed)?.optJSONObject(0)
+            trimmed.startsWith("{") -> safeJsonObjectOrNull(trimmed)
             else -> null
         }
     }
@@ -598,11 +683,8 @@ class WebetuApiClient(
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return null
         return when {
-            trimmed.startsWith("[") -> JSONArray(trimmed)
-            trimmed.startsWith("{") -> {
-                val obj = JSONObject(trimmed)
-                obj.optJSONArray("data")
-            }
+            trimmed.startsWith("[") -> safeJsonArrayOrNull(trimmed)
+            trimmed.startsWith("{") -> safeJsonObjectOrNull(trimmed)?.optJSONArray("data")
             else -> null
         }
     }
@@ -610,9 +692,9 @@ class WebetuApiClient(
     private fun extractArrayFromKeys(body: String, keys: List<String>): JSONArray? {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return null
-        if (trimmed.startsWith("[")) return JSONArray(trimmed)
+        if (trimmed.startsWith("[")) return safeJsonArrayOrNull(trimmed)
         if (!trimmed.startsWith("{")) return null
-        val obj = JSONObject(trimmed)
+        val obj = safeJsonObjectOrNull(trimmed) ?: return null
         for (key in keys) {
             val direct = obj.optJSONArray(key)
             if (direct != null) return direct
@@ -649,7 +731,7 @@ class WebetuApiClient(
         val unquoted = trimmed.removeSurrounding("\"").trim()
         unquoted.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
         if (trimmed.startsWith("{")) {
-            val obj = JSONObject(trimmed)
+            val obj = safeJsonObjectOrNull(trimmed) ?: return null
             optPositiveIntAny(obj, "id")?.let { return it }
             optPositiveIntAny(obj, "wilayaId")?.let { return it }
             optPositiveIntAny(obj, "codeWilaya")?.let { return it }
@@ -659,7 +741,7 @@ class WebetuApiClient(
                 optPositiveIntAny(nested, "wilayaId")?.let { return it }
             }
         } else if (trimmed.startsWith("[")) {
-            val arr = JSONArray(trimmed)
+            val arr = safeJsonArrayOrNull(trimmed) ?: return null
             if (arr.length() > 0) {
                 when (val first = arr.opt(0)) {
                     is Number -> first.toInt().takeIf { it > 0 }?.let { return it }
@@ -710,6 +792,7 @@ class WebetuApiClient(
         )
         private const val MAX_ATTEMPTS_PER_HOST = 2
         private const val MAX_ONOU_ATTEMPTS = 3
+        private const val MAX_RESERVATION_PAGES = 5
         private val RETRY_DELAYS_MS = longArrayOf(500L, 1500L, 3000L)
 
         private val DUPLICATE_PATTERNS = listOf(
