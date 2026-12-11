@@ -375,7 +375,9 @@ class WebetuApiClient(
             }
         }
         if (resp.statusCode !in 200..299) {
-            throw NetworkServerException("Échec de connexion ONOU (${resp.statusCode}).")
+            val detail = extractErrorDetail(resp.body)
+            val suffix = if (detail.isNotEmpty()) " : $detail" else ""
+            throw NetworkServerException("Échec de connexion ONOU (${resp.statusCode})$suffix.")
         }
         val trimmed = resp.body.trim()
         val token = if (trimmed.startsWith("\"")) {
@@ -400,7 +402,9 @@ class WebetuApiClient(
         val query = buildOnouQuery(context)
         val resp = onouRequest("GET", "/api/getdepotres?$query")
         if (resp.statusCode !in 200..299) {
-            throw NetworkServerException("Erreur lors de la récupération des restaurants (${resp.statusCode}).")
+            val detail = extractErrorDetail(resp.body)
+            val suffix = if (detail.isNotEmpty()) " : $detail" else ""
+            throw NetworkServerException("Erreur lors de la récupération des restaurants (${resp.statusCode})$suffix.")
         }
         val arr = extractArrayFromKeys(resp.body, listOf("depots", "data"))
             ?: throw NetworkServerException("Format de réponse restaurants inattendu.")
@@ -416,7 +420,9 @@ class WebetuApiClient(
         val query = buildOnouQuery(context)
         val resp = onouRequest("GET", "/api/meal-reservations/student?$query")
         if (resp.statusCode !in 200..299) {
-            throw NetworkServerException("Erreur lors de la lecture de l'historique (${resp.statusCode}).")
+            val detail = extractErrorDetail(resp.body)
+            val suffix = if (detail.isNotEmpty()) " : $detail" else ""
+            throw NetworkServerException("Erreur lors de la lecture de l'historique (${resp.statusCode})$suffix.")
         }
         val arr = extractArrayFromKeys(resp.body, listOf("data", "reservations"))
             ?: return emptyList()
@@ -626,11 +632,11 @@ class WebetuApiClient(
         var fallback: Int? = null
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
-            val resId = item.optInt("idResidance", 0).takeIf { it > 0 }
-                ?: item.optInt("idResidence", 0).takeIf { it > 0 }
+            val resId = optPositiveIntAny(item, "idResidance")
+                ?: optPositiveIntAny(item, "idResidence")
                 ?: continue
             if (fallback == null) fallback = resId
-            if (item.optInt("idAnneeAcademique", 0) == yearId) {
+            if (optPositiveIntAny(item, "idAnneeAcademique") == yearId) {
                 return resId
             }
         }
@@ -639,16 +645,59 @@ class WebetuApiClient(
 
     private fun parseWilayaId(body: String): Int? {
         val trimmed = body.trim()
-        trimmed.toIntOrNull()?.let { if (it > 0) return it }
+        if (trimmed.isEmpty()) return null
+        val unquoted = trimmed.removeSurrounding("\"").trim()
+        unquoted.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
         if (trimmed.startsWith("{")) {
             val obj = JSONObject(trimmed)
-            obj.optInt("id", 0).takeIf { it > 0 }?.let { return it }
-            obj.optInt("wilayaId", 0).takeIf { it > 0 }?.let { return it }
-            val dataInt = obj.optInt("data", 0)
-            if (dataInt > 0) return dataInt
-            obj.optJSONObject("data")?.optInt("id", 0)?.takeIf { it > 0 }?.let { return it }
+            optPositiveIntAny(obj, "id")?.let { return it }
+            optPositiveIntAny(obj, "wilayaId")?.let { return it }
+            optPositiveIntAny(obj, "codeWilaya")?.let { return it }
+            optPositiveIntAny(obj, "data")?.let { return it }
+            obj.optJSONObject("data")?.let { nested ->
+                optPositiveIntAny(nested, "id")?.let { return it }
+                optPositiveIntAny(nested, "wilayaId")?.let { return it }
+            }
+        } else if (trimmed.startsWith("[")) {
+            val arr = JSONArray(trimmed)
+            if (arr.length() > 0) {
+                when (val first = arr.opt(0)) {
+                    is Number -> first.toInt().takeIf { it > 0 }?.let { return it }
+                    is String -> first.trim().removeSurrounding("\"").trim().toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+                    is JSONObject -> {
+                        optPositiveIntAny(first, "id")?.let { return it }
+                        optPositiveIntAny(first, "wilayaId")?.let { return it }
+                        optPositiveIntAny(first, "codeWilaya")?.let { return it }
+                    }
+                }
+            }
         }
         return null
+    }
+
+    private fun optPositiveIntAny(json: JSONObject, key: String): Int? {
+        if (!json.has(key) || json.isNull(key)) return null
+        return when (val raw = json.opt(key)) {
+            is Number -> raw.toInt().takeIf { it > 0 }
+            is String -> raw.trim().removeSurrounding("\"").trim().toIntOrNull()?.takeIf { it > 0 }
+            else -> null
+        }
+    }
+
+    private fun extractErrorDetail(body: String): String {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return ""
+        val extracted = try {
+            if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                obj.optString("message", "").ifEmpty { obj.optString("error", "") }.trim().ifEmpty { trimmed }
+            } else {
+                trimmed
+            }
+        } catch (_: Exception) {
+            trimmed
+        }
+        return extracted.replace(Regex("\\s+"), " ").trim().take(160)
     }
 
     companion object {

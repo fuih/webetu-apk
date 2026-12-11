@@ -2,6 +2,10 @@
 
 Application Android native légère (Kotlin + Material 3) pour l'automatisation des réservations de repas universitaires (PROGRES / ONOU) en Algérie.
 
+## Nouveautés de la v2.0.2
+
+- **Correctif d'authentification ONOU (HTTP 422)** : prise en charge des réponses PROGRES retournant l'identifiant de wilaya sous forme de chaîne JSON entre guillemets (`"25"`) et réparation automatique en arrière-plan des contextes étudiants enregistrés avec une wilaya nulle.
+
 ## Nouveautés de la v2.0.1
 
 - **Interface fidèle à la v1.4.1** : suppression du sélecteur de compte en double sous l'en-tête, alignement 1-à-1 des cartes, interrupteurs et jours de la semaine, et déplacement de l'ascenseur au bord droit sans chevauchement.

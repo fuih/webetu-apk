@@ -405,11 +405,11 @@ class ReservationEngine(
         val hasProgres = !client.progresToken.isNullOrBlank()
         val hasOnou = !client.onouToken.isNullOrBlank()
 
-        if (ctx != null && hasProgres && hasOnou) {
+        if (ctx != null && ctx.wilayaId != null && hasProgres && hasOnou) {
             return ActiveSession(ctx)
         }
 
-        if (hasProgres && ctx != null) {
+        if (hasProgres && ctx != null && ctx.wilayaId != null) {
             try {
                 val newOnou = client.loginOnou(ctx)
                 accountStore.updateTokens(account.id, onouToken = newOnou, studentContext = ctx)
@@ -419,7 +419,7 @@ class ReservationEngine(
             }
         }
 
-        if (hasProgres && ctx == null) {
+        if (hasProgres && (ctx == null || ctx.wilayaId == null)) {
             try {
                 val targetUuid = account.studentUuid.ifBlank { account.username }
                 ctx = client.fetchStudentContext(targetUuid)

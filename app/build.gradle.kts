@@ -10,8 +10,8 @@ android {
         applicationId = "dz.mesrs.webetu.webetu_reservation"
         minSdk = 24
         targetSdk = 36
-        versionCode = 10001
-        versionName = "2.0.1"
+        versionCode = 10002
+        versionName = "2.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

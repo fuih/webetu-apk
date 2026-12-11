@@ -1031,4 +1031,93 @@ class WebetuNativeTest {
         assertEquals(1, out.newlyReservedVerifiedCount)
         assertTrue(out.items.first().verifiedOnServer)
     }
+
+    // 24. Live PROGRES JSON-quoted wilayaInscription ("\"25\"") parses cleanly & auto-repairs stored wilayaId=null
+    @Test
+    fun test24_quotedWilayaJsonStringAndAutoRepairNullWilaya() {
+        val cal = Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 7, 9, 0, 0) }
+        var booked = false
+        val seenOnouPayloads = mutableListOf<String>()
+
+        val transport = FakeTransport { req ->
+            when {
+                req.url.contains("/api/infos/configuration") -> HttpResponse(200, "{}")
+                req.url.endsWith("/AnneeAcademiqueEncours") -> HttpResponse(200, """{"id":25}""")
+                req.url.endsWith("/dia") -> HttpResponse(
+                    200,
+                    """{"id":41760517,"individuPrenomLatin":"Amine","individuNomLatin":"Test","hebergement":null}"""
+                )
+                req.url.endsWith("/demandesHebregement") -> HttpResponse(
+                    200,
+                    """[{"idAnneeAcademique":25,"idResidance":5185941}]"""
+                )
+                req.url.endsWith("/wilayaInscription/41760517") -> HttpResponse(200, "\"25\"")
+                req.url.contains("/api/loginpwebetu") -> {
+                    seenOnouPayloads.add(req.body.orEmpty())
+                    val obj = JSONObject(req.body.orEmpty())
+                    if (obj.isNull("wilaya")) {
+                        HttpResponse(422, """{"message":"The wilaya field is required."}""")
+                    } else {
+                        HttpResponse(200, """{"token":"repaired.onou.jwt"}""")
+                    }
+                }
+                req.url.contains("/api/meal-reservations/student") -> {
+                    assertTrue(req.url.contains("wilaya=25"))
+                    if (!booked) HttpResponse(200, """{"data":[]}""")
+                    else HttpResponse(200, """{"data":[{"id":12,"date_reserve":"2026-12-08","menu_type":2,"candelete":1}]}""")
+                }
+                req.url.contains("/api/reservemeal") -> {
+                    booked = true
+                    HttpResponse(200, """{"success":true}""")
+                }
+                else -> HttpResponse(404, "")
+            }
+        }
+
+        val client = noDelayClient(transport).apply { progresToken = "p.live.jwt" }
+        val ctx = client.fetchStudentContext("uuid-25")
+        assertEquals(25, ctx.wilayaId)
+        assertEquals(5185941, ctx.residenceId)
+        val tok = client.loginOnou(ctx)
+        assertEquals("repaired.onou.jwt", tok)
+
+        // Simulate an existing v2.0.1 account whose cached StudentContext had wilayaId = null
+        val store = AccountStore(InMemoryKeyValueStorage(), PlaintextTestCipher())
+        val brokenCtx = StudentContext(
+            uuid = "uuid-broken",
+            studentName = "Amine",
+            anneeAcademiqueId = 25,
+            diaId = 41760517,
+            wilayaId = null,
+            residenceId = 5185941
+        )
+        val brokenAcc = store.upsertAccount(
+            StoredAccount(
+                id = "202334440000",
+                username = "202334440000",
+                studentUuid = "uuid-broken",
+                progresToken = "p.live.jwt",
+                onouToken = "stale.onou.jwt",
+                studentContext = brokenCtx,
+                defaultDepotId = 312,
+                defaultMeals = listOf(MealTypes.LUNCH),
+                activeDays = listOf(2),
+                autoWindowDays = 1,
+                bgAutoReserve = true
+            )
+        )
+
+        val out = ReservationEngine(
+            store,
+            { noDelayClient(transport) },
+            nowMillisProvider = { cal.timeInMillis },
+            verifyRetryDelayMs = 0L
+        ).runForAccount(brokenAcc)
+
+        assertEquals("success", out.status)
+        assertEquals(1, out.newlyReservedVerifiedCount)
+        val repairedAcc = store.getAccount("202334440000")!!
+        assertEquals(25, repairedAcc.studentContext?.wilayaId)
+        assertEquals("repaired.onou.jwt", repairedAcc.onouToken)
+    }
 }
